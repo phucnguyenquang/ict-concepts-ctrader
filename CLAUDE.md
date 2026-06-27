@@ -1,0 +1,127 @@
+# CLAUDE.md — ICT Concepts (Pine → cTrader) Conversion
+
+## Project Overview
+
+This project ports the TradingView Pine Script v5 indicator **"ICT Concepts [LuxAlgo]"** into a
+cTrader / cAlgo C# indicator. The repository contains (no unit tests):
+
+| File | Role |
+|------|------|
+| `LuxAlgo ICT Concepts Indicator.rtf` | **Original Pine Script v5** — the source of truth / spec (~1,227 lines, wrapped in RTF). |
+| `ICTConcepts_v3.algo.cs` | **C# conversion** for cTrader (~1,780 lines, class `ICTConcepts : Indicator`). |
+| `ICTConcepts.csproj` | Local build target (net6.0 + `cTrader.Automate` NuGet) — compiles the `.cs` without the Automate IDE. |
+| `IMPROVEMENTS.md` | Module-by-module review: verified false positives, plus the Tier 1–4 improvement log. |
+
+The goal of any work here is to make the C# indicator faithfully reproduce the Pine indicator's
+behavior and visuals.
+
+## Working on This Project
+
+- **The Pine `.rtf` is authoritative.** When behavior is ambiguous or you're adding a feature,
+  read the Pine source as the spec and match its logic. The `.rtf` is RTF-wrapped — read past the
+  formatting markup to the actual Pine code.
+- **Only `ICTConcepts_v3.algo.cs` is edited.** The `.rtf` is reference, not a build target.
+- Keep the module list in the `.cs` header comment in sync with what's actually implemented.
+
+## C# Architecture
+
+- Class `cAlgo.Indicators.ICTConcepts : Indicator`, attribute
+  `[Indicator(IsOverlay = true, AutoRescale = false, AccessRights = AccessRights.None)]`.
+- **`Initialize()`** — creates the ATR (`AverageTrueRange`, period = `AtrPeriod`, default 10) and
+  instantiates all state lists / tracking fields.
+- **`Calculate(int index)`** — runs per bar. It has an early-exit history guard (needs
+  `MSLength`/`OBLength` + 2 bars) and a `_lastCalcIndex` guard to prevent double-calculation, then
+  dispatches to the per-module methods in this fixed order:
+
+  `ZigZag → MarketStructure → OrderBlocks → FVG → BPR → VI → NWOG/NDOG → Liquidity → Killzones → Displacement`
+
+- **Per-module pattern:** each concept is a `Calculate<X>()` (logic/state) + `Draw<X>()` (chart
+  rendering) pair, e.g. `CalculateOrderBlocks()` / `DrawOrderBlocks()`.
+- **Mode:** `Present` clears and redraws objects each bar (real-time view); `Historical`
+  accumulates objects across all bars.
+- **Custom data classes** (one per Pine UDT): `ZigZagPoint`, `SwingPoint`, `OrderBlock`,
+  `FVGZone`, `BPRZone`, `LiqZone`, `VIZone`, `GapZone`.
+- **State fields** are `_`-prefixed (e.g. `_zzPoints`, `_bullishOBs`, `_mssDir`, `_objectCounter`).
+- ~60 `[Parameter]` inputs, grouped to mirror the Pine input groups.
+
+## Pine → cTrader Mapping
+
+Recurring translation patterns used throughout the port — follow these when porting more code:
+
+| Pine Script | cTrader / C# |
+|-------------|--------------|
+| `box.new(...)` | `Chart.DrawRectangle(...)` + `.IsFilled`, alpha via `Color.FromArgb(a,r,g,b)` |
+| `line.new(...)` | `Chart.DrawTrendLine(...)` (`LineStyle.Solid` / `.Dots`) |
+| `label.new(...)` | `Chart.DrawText(...)` |
+| `plotshape(...)` | `Chart.DrawIcon(name, ChartIconType.UpTriangle/DownTriangle, ...)` |
+| `array.unshift` / `array.pop` (LIFO window) | `List<T>.Insert(0, x)` / `RemoveAt(Count - 1)` |
+| `type` (UDT) | C# class |
+| `ta.pivothigh` / `ta.pivotlow` | helper `PivotHigh()` / `PivotLow()` |
+| `ta.atr()` | `Indicators.AverageTrueRange(...)` (the `_atr` field) |
+| `ta.sma()` of body size | helper `MeanBody()` |
+| `time()` / `input.session()` strings | `Bars.OpenTimes[index]` + helper `IsInSession()` |
+| `close[i]`, `high[i]`, etc. | `Bars.ClosePrices[index]`, `Bars.HighPrices[index]`, … |
+
+**Chart object conventions:** names are generated as `ICT_<concept>_<counter>` via `NextName()`.
+Long-lived objects (FVG rectangles, liquidity lines, killzone bands) cache their `ChartObject`
+handle on the zone class and are updated in place via `SetRect()` / `SetLine()` — **no
+`Chart.FindObject` in per-bar loops**. Order Blocks instead keep a stable `ObjectBaseName` (assigned
+once at creation) and redraw with that name so cTrader updates the object in place — this preserves
+their `index + 20` future extension, which `SetRect`/`SetLine` would clamp to the last bar; a
+`RenderedForm` flag + `RemoveOBObjects()` shed stale objects on active↔breaker form changes, when an
+OB leaves the visible window, or when it's invalidated. **`NextName()` is called per object creation,
+never per draw**, so the counter stays bounded. Cleanup uses `Chart.RemoveObject(name)` plus helpers
+like `ClearMSObjects()` / `RemoveLiqObjects()`. Labels go through `StyledText()` for a consistent font.
+
+## Conversion Status / Parity
+
+| Module | Pine | C# | Notes |
+|--------|:---:|:---:|-------|
+| Market Structure (MSS / BOS) | ✓ | ✓ | |
+| Order Blocks (+ breaker/labels) | ✓ | ✓ | |
+| Fair Value Gaps (FVG / IFVG) | ✓ | ✓ | |
+| Balance Price Range (BPR) | ✓ | ✓ | |
+| Liquidity (buyside / sellside) | ✓ | ✓ | |
+| Volume Imbalance | ✓ | ✓ | |
+| NWOG / NDOG opening gaps | ✓ | ✓ | NDOG first-bar-of-session edge case (uses `index - 1`). |
+| Killzones (NY / LDN open/close / Asia) | ✓ | ✓ | Timezone-aware via `TimeZoneInfo` (NY/London/Tokyo) → DST handled; rendered as full-height merged bands (`UpdateKzBand`). |
+| Displacement candles | ✓ | ✓ | |
+| Fibonacci retracements | ✓ | ✓ | `FibSource` (`FVG`/`BPR`/`OB`/`Liq`/`VI`/`NWOG`/`None`) + `FibExtend`; `DrawFibonacci` draws 0/0.236/0.382/0.5/0.618/0.786/1/1.618 on the last bar. |
+
+All modules are feature-complete and the project compiles clean (`dotnet build`, 0 warnings).
+**Tier 1–3 improvements are all done** (feature parity, timezone/DST, object-churn/perf, constants
+promoted to parameters); only **Tier 4 — visual fidelity** remains (exact RGBA/opacity hierarchy,
+box border/fill separation, line-style mapping), deliberately deferred because it needs the
+indicator rendered on a live cTrader chart to judge.
+
+See `IMPROVEMENTS.md` for the full review, including verified **false positives that must not be
+"fixed"** (e.g. liquidity break direction, pivot confirmation, OB box/line rendering).
+
+## Conventions
+
+- Add new features as a `Calculate<X>()` / `Draw<X>()` pair following the existing modules.
+- Use `_`-prefixed instance fields for persistent state; keep region/section comment headers.
+- Dynamically trim zone collections to their "visible" limits (e.g. `VisibleFVGs`, `VisibleLiq`)
+  to bound memory and object count.
+- Guard against NaN and index out of bounds, matching existing checks.
+- **No external dependencies** — cTrader/cAlgo API only.
+
+## Build / Verify
+
+- **Local compile (primary loop):** run `dotnet build ICTConcepts.csproj` in this folder. The
+  `ICTConcepts.csproj` (net6.0 + `cTrader.Automate` NuGet) compiles `ICTConcepts_v3.algo.cs` and
+  catches all C# / cAlgo-API errors **without opening the Automate IDE**.
+- **Limitation:** `dotnet build` validates compilation and emits the `.algo`/DLL but does **not**
+  run or render the indicator. Only cTrader can host it on a chart with live data.
+- **Visual check (final):** load in cTrader / cTrader Web and **visually confirm** the drawn objects
+  match the Pine indicator on TradingView. There are **no unit tests**; runtime verification is
+  visual/manual. (cTrader Automate IDE still works too; it uses the same `cTrader.Automate` package.)
+
+## Gotchas
+
+- The Pine source is RTF-wrapped — strip/ignore RTF markup when reading it (or
+  `textutil -convert txt "LuxAlgo ICT Concepts Indicator.rtf"`).
+- `Present` vs `Historical` Mode changes object lifecycle: Present clears & redraws each bar,
+  Historical accumulates — test both when touching any `Draw<X>()` method.
+- Killzone shading uses full-pane rectangles (`KzTop`/`KzBtm` = ±1e9) because cTrader has no
+  `bgcolor`; this relies on `AutoRescale = false` (already set on the `[Indicator]`).
