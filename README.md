@@ -43,6 +43,9 @@ This compiles `ICTConcepts_v3.algo.cs` and catches all C# / cAlgo-API errors **w
 the Automate IDE**. It validates compilation and emits the `.algo`/DLL but does **not** run or
 render the indicator — only cTrader can host it on a chart with live data.
 
+> Build output goes to `bin/` and `obj/`, which are git-ignored (see `.gitignore`) along with
+> `.DS_Store` — only source is tracked.
+
 > There are **no unit tests**; runtime correctness is verified visually by loading the indicator
 > in cTrader and comparing against the Pine indicator on TradingView. Test in **both** `Present`
 > (real-time, redraws each bar) and `Historical` (accumulates) modes when touching any `Draw<X>()`.
