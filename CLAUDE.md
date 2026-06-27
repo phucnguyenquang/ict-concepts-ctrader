@@ -117,6 +117,26 @@ See `IMPROVEMENTS.md` for the full review, including verified **false positives 
   match the Pine indicator on TradingView. There are **no unit tests**; runtime verification is
   visual/manual. (cTrader Automate IDE still works too; it uses the same `cTrader.Automate` package.)
 
+### Deploy to cTrader
+
+- **Deployed indicator name:** **`ICT v2`** (shown under this name in the cTrader Automate IDE / on
+  charts). Versions on disk go `ICT` (v1) → `ICT v2` (current); the class is `ICTConcepts` either way.
+- **Target path:** `~/cAlgo/Sources/Indicators/ICT v2/` — note this is `~/cAlgo`, **not**
+  `~/Documents/cAlgo` (a stale copy of that tree also exists; ignore it). Layout:
+  ```
+  ~/cAlgo/Sources/Indicators/
+  ├── ICT v2.algo                 ← compiled output (cTrader rebuilds this)
+  └── ICT v2/
+      ├── ICT v2.sln
+      └── ICT v2/
+          ├── ICT v2.cs           ← deploy target: copy ICTConcepts_v3.algo.cs here
+          └── ICT v2.csproj
+  ```
+- **To deploy:** back up the existing `ICT v2.cs` (timestamped), copy `ICTConcepts_v3.algo.cs` over
+  it, then `dotnet build "ICT v2.csproj"` in its folder to confirm it compiles before opening cTrader.
+  Update **in place** (don't create `ICT v3`) so charts already running `ICT v2` pick up the changes.
+- This project folder remains the **source of truth**; the cTrader copy is one-way (deploy only).
+
 ## Gotchas
 
 - The Pine source is RTF-wrapped — strip/ignore RTF markup when reading it (or
