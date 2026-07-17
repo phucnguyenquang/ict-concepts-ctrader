@@ -97,9 +97,13 @@ like `ClearMSObjects()` / `RemoveLiqObjects()`. Labels go through `StyledText()`
 
 All modules are feature-complete and the project compiles clean (`dotnet build`, 0 warnings).
 **Tier 1–3 improvements are all done** (feature parity, timezone/DST, object-churn/perf, constants
-promoted to parameters); only **Tier 4 — visual fidelity** remains (exact RGBA/opacity hierarchy,
-box border/fill separation, line-style mapping), deliberately deferred because it needs the
-indicator rendered on a live cTrader chart to judge.
+promoted to parameters). **Tier 4 — visual fidelity** is now largely done too: Pine RGBA/opacity
+adopted as defaults (active FVG/BPR fills at alpha 25, break hues at alpha 13, killzone/gap/OB-break
+colours parameterised), FVG touched→broken line-style states, label anchoring/size/bold via
+`StyledText`, per-level Fibonacci colours, and a `Show Text Labels` master toggle + `Advanced`
+parameter group. The remaining deferred piece is **two-rect border/fill separation** (cTrader gives
+a `ChartRectangle` one colour for both), which needs a live chart to judge — plus fine-tuning the
+label vertical-alignment direction and killzone session labels. See `IMPROVEMENTS.md`.
 
 See `IMPROVEMENTS.md` for the full review, including verified **false positives that must not be
 "fixed"** (e.g. liquidity break direction, pivot confirmation, OB box/line rendering).

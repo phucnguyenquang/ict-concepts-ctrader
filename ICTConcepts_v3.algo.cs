@@ -28,14 +28,11 @@ namespace cAlgo.Indicators
         public ModeOption Mode { get; set; }
         public enum ModeOption { Present, Historical }
 
-        [Parameter("ATR Period", DefaultValue = 10, MinValue = 1, Group = "General")]
-        public int AtrPeriod { get; set; }
+        [Parameter("Show Text Labels", DefaultValue = true, Group = "General")]
+        public bool ShowLabels { get; set; }
 
-        [Parameter("ZigZag History", DefaultValue = 50, MinValue = 10, MaxValue = 200, Group = "General")]
-        public int ZzHistory { get; set; }
-
-        [Parameter("Body Percentage", DefaultValue = 0.36, MinValue = 0.01, MaxValue = 1.0, Step = 0.01, Group = "General")]
-        public double BodyPercent { get; set; }
+        [Parameter("Label Size", DefaultValue = 9, MinValue = 6, MaxValue = 20, Group = "General")]
+        public int LabelSize { get; set; }
         #endregion
 
         #region Market Structure
@@ -51,16 +48,16 @@ namespace cAlgo.Indicators
         [Parameter("Show BOS", DefaultValue = true, Group = "Market Structure")]
         public bool ShowBOS { get; set; }
 
-        [Parameter("MSS Bullish Color", DefaultValue = "Lime", Group = "Market Structure")]
+        [Parameter("MSS Bullish Color", DefaultValue = "#00E6A1", Group = "Market Structure")]
         public Color MSSBullColor { get; set; }
 
-        [Parameter("MSS Bearish Color", DefaultValue = "Red", Group = "Market Structure")]
+        [Parameter("MSS Bearish Color", DefaultValue = "#E60400", Group = "Market Structure")]
         public Color MSSBearColor { get; set; }
 
-        [Parameter("BOS Bullish Color", DefaultValue = "Lime", Group = "Market Structure")]
+        [Parameter("BOS Bullish Color", DefaultValue = "#00E6A1", Group = "Market Structure")]
         public Color BOSBullColor { get; set; }
 
-        [Parameter("BOS Bearish Color", DefaultValue = "Red", Group = "Market Structure")]
+        [Parameter("BOS Bearish Color", DefaultValue = "#E60400", Group = "Market Structure")]
         public Color BOSBearColor { get; set; }
         #endregion
 
@@ -86,6 +83,12 @@ namespace cAlgo.Indicators
         [Parameter("Bearish OB Color", DefaultValue = "#FF3131", Group = "Order Blocks")]
         public Color BearOBColor { get; set; }
 
+        [Parameter("Bullish OB Break Color", DefaultValue = "#4785F9", Group = "Order Blocks")]
+        public Color BullOBBreakColor { get; set; }
+
+        [Parameter("Bearish OB Break Color", DefaultValue = "#F9FF57", Group = "Order Blocks")]
+        public Color BearOBBreakColor { get; set; }
+
         [Parameter("Show Historical Polarity Changes", DefaultValue = false, Group = "Order Blocks")]
         public bool ShowOBLabels { get; set; }
         #endregion
@@ -98,27 +101,36 @@ namespace cAlgo.Indicators
         public FVGOption FVGType { get; set; }
         public enum FVGOption { FVG, IFVG }
 
-        [Parameter("Balance Price Range", DefaultValue = false, Group = "Fair Value Gaps")]
+        [Parameter("Show BPR (replaces FVGs)", DefaultValue = false, Group = "Fair Value Gaps")]
         public bool ShowBPR { get; set; }
 
-        [Parameter("Visible FVGs", DefaultValue = 2, MinValue = 1, MaxValue = 20, Group = "Fair Value Gaps")]
+        [Parameter("Visible FVGs (per side)", DefaultValue = 2, MinValue = 1, MaxValue = 20, Group = "Fair Value Gaps")]
         public int VisibleFVGs { get; set; }
+
+        [Parameter("Show Zone Labels", DefaultValue = true, Group = "Fair Value Gaps")]
+        public bool ShowZoneLabels { get; set; }
 
         [Parameter("Bullish FVG Color", DefaultValue = "#00E676", Group = "Fair Value Gaps")]
         public Color BullFVGColor { get; set; }
 
         [Parameter("Bearish FVG Color", DefaultValue = "#FF5252", Group = "Fair Value Gaps")]
         public Color BearFVGColor { get; set; }
+
+        [Parameter("Bullish FVG Break Color", DefaultValue = "#808000", Group = "Fair Value Gaps")]
+        public Color BullFVGBreakColor { get; set; }
+
+        [Parameter("Bearish FVG Break Color", DefaultValue = "#FF0000", Group = "Fair Value Gaps")]
+        public Color BearFVGBreakColor { get; set; }
         #endregion
 
         #region Liquidity
         [Parameter("Show Liquidity", DefaultValue = true, Group = "Liquidity")]
         public bool ShowLiquidity { get; set; }
 
-        [Parameter("Liquidity Margin", DefaultValue = 4.0, MinValue = 2.0, MaxValue = 7.0, Step = 0.1, Group = "Liquidity")]
+        [Parameter("Liq Zone Width (x ATR/10)", DefaultValue = 4.0, MinValue = 2.0, MaxValue = 7.0, Step = 0.1, Group = "Liquidity")]
         public double LiqMargin { get; set; }
 
-        [Parameter("Visible Liq Boxes", DefaultValue = 2, MinValue = 1, MaxValue = 50, Group = "Liquidity")]
+        [Parameter("Visible Liq (per side)", DefaultValue = 2, MinValue = 1, MaxValue = 50, Group = "Liquidity")]
         public int VisibleLiq { get; set; }
 
         [Parameter("Buyside Liq Color", DefaultValue = "#FA451C", Group = "Liquidity")]
@@ -151,6 +163,18 @@ namespace cAlgo.Indicators
 
         [Parameter("Max NDOGs", DefaultValue = 1, MinValue = 0, MaxValue = 50, Group = "NWOG/NDOG")]
         public int MaxNDOG { get; set; }
+
+        [Parameter("NWOG Box Color", DefaultValue = "#B2B5BE", Group = "NWOG/NDOG")]
+        public Color NwogBoxColor { get; set; }
+
+        [Parameter("NWOG Line Color", DefaultValue = "#FF5252", Group = "NWOG/NDOG")]
+        public Color NwogLineColor { get; set; }
+
+        [Parameter("NDOG Box Color", DefaultValue = "#4DD0E1", Group = "NWOG/NDOG")]
+        public Color NdogBoxColor { get; set; }
+
+        [Parameter("NDOG Line Color", DefaultValue = "#FF9800", Group = "NWOG/NDOG")]
+        public Color NdogLineColor { get; set; }
         #endregion
 
         #region Killzones
@@ -168,11 +192,29 @@ namespace cAlgo.Indicators
 
         [Parameter("Asian (10:00-14:00 Tokyo)", DefaultValue = true, Group = "Killzones")]
         public bool ShowAsian { get; set; }
+
+        [Parameter("New York Color", DefaultValue = "#FF5D00", Group = "Killzones")]
+        public Color NYColor { get; set; }
+
+        [Parameter("London Open Color", DefaultValue = "#00BCD4", Group = "Killzones")]
+        public Color LondonOpenColor { get; set; }
+
+        [Parameter("London Close Color", DefaultValue = "#2157F3", Group = "Killzones")]
+        public Color LondonCloseColor { get; set; }
+
+        [Parameter("Asian Color", DefaultValue = "#E91E63", Group = "Killzones")]
+        public Color AsianColor { get; set; }
         #endregion
 
         #region Displacement
         [Parameter("Show Displacement", DefaultValue = false, Group = "Displacement")]
         public bool ShowDisplacement { get; set; }
+
+        [Parameter("Displacement Up Color", DefaultValue = "Lime", Group = "Displacement")]
+        public Color DisplacementUpColor { get; set; }
+
+        [Parameter("Displacement Down Color", DefaultValue = "Red", Group = "Displacement")]
+        public Color DisplacementDownColor { get; set; }
         #endregion
 
         #region Fibonacci
@@ -182,6 +224,20 @@ namespace cAlgo.Indicators
 
         [Parameter("Extend Fib Lines", DefaultValue = false, Group = "Fibonacci")]
         public bool FibExtend { get; set; }
+        #endregion
+
+        #region Advanced
+        [Parameter("ATR Period", DefaultValue = 10, MinValue = 1, Group = "Advanced")]
+        public int AtrPeriod { get; set; }
+
+        [Parameter("ZigZag History", DefaultValue = 50, MinValue = 10, MaxValue = 200, Group = "Advanced")]
+        public int ZzHistory { get; set; }
+
+        [Parameter("Large-Body Ratio (0-1)", DefaultValue = 0.36, MinValue = 0.01, MaxValue = 1.0, Step = 0.01, Group = "Advanced")]
+        public double BodyPercent { get; set; }
+
+        [Parameter("Present Window (bars)", DefaultValue = 500, MinValue = 50, MaxValue = 5000, Group = "Advanced")]
+        public int PresentWindow { get; set; }
         #endregion
 
         // =====================================================================
@@ -440,7 +496,7 @@ namespace cAlgo.Indicators
         private void ProcessBar(int index)
         {
             bool isPresent = Mode == ModeOption.Present
-                ? (Bars.ClosePrices.Count - 1 - index) <= 500
+                ? (Bars.ClosePrices.Count - 1 - index) <= PresentWindow
                 : true;
 
             double atr = _atr.Result[index];
@@ -619,7 +675,7 @@ namespace cAlgo.Indicators
                         MSSBullColor, 1, LineStyle.Solid);
                     string lblName = NextName("MSS_Bull_Lbl");
                     StyledText(lblName, "MSS", (highBar + index) / 2, highLevel,
-                        MSSBullColor);
+                        MSSBullColor, VerticalAlignment.Top, HorizontalAlignment.Center, true);
                     _msObjects.Add(name);
                     _msObjects.Add(lblName);
                 }
@@ -643,7 +699,7 @@ namespace cAlgo.Indicators
                         MSSBearColor, 1, LineStyle.Solid);
                     string lblName = NextName("MSS_Bear_Lbl");
                     StyledText(lblName, "MSS", (lowBar + index) / 2, lowLevel,
-                        MSSBearColor);
+                        MSSBearColor, VerticalAlignment.Bottom, HorizontalAlignment.Center, true);
                     _msObjects.Add(name);
                     _msObjects.Add(lblName);
                 }
@@ -658,7 +714,7 @@ namespace cAlgo.Indicators
                     BOSBullColor, 1, LineStyle.Dots);
                 string lblName = NextName("BOS_Bull_Lbl");
                 StyledText(lblName, "BOS", (highBar + index) / 2, highLevel,
-                    BOSBullColor);
+                    BOSBullColor, VerticalAlignment.Top);
                 _msObjects.Add(name);
                 _msObjects.Add(lblName);
                 _lastBosLvlUp = highLevel;
@@ -673,7 +729,7 @@ namespace cAlgo.Indicators
                     BOSBearColor, 1, LineStyle.Dots);
                 string lblName = NextName("BOS_Bear_Lbl");
                 StyledText(lblName, "BOS", (lowBar + index) / 2, lowLevel,
-                    BOSBearColor);
+                    BOSBearColor, VerticalAlignment.Bottom);
                 _msObjects.Add(name);
                 _msObjects.Add(lblName);
                 _lastBosLvlDn = lowLevel;
@@ -831,14 +887,14 @@ namespace cAlgo.Indicators
         private void DrawOrderBlocks(int index)
         {
             int extBars = index + 20;
-            DrawOBSide(_bullishOBs, ShowBullOB, BullOBColor, true, extBars);
-            DrawOBSide(_bearishOBs, ShowBearOB, BearOBColor, false, extBars);
+            DrawOBSide(_bullishOBs, ShowBullOB, BullOBColor, BullOBBreakColor, true, extBars);
+            DrawOBSide(_bearishOBs, ShowBearOB, BearOBColor, BearOBBreakColor, false, extBars);
         }
 
         // Render one OB side with stable per-OB names so cTrader updates objects in place
         // (no per-bar remove-all/recreate-all, no unbounded NextName growth). OBs that fall
         // out of the visible window or change form (active <-> breaker) shed their stale objects.
-        private void DrawOBSide(List<OrderBlock> obs, int visible, Color c, bool isBull, int extBars)
+        private void DrawOBSide(List<OrderBlock> obs, int visible, Color c, Color breakC, bool isBull, int extBars)
         {
             for (int i = 0; i < obs.Count; i++)
             {
@@ -855,8 +911,9 @@ namespace cAlgo.Indicators
                 {
                     if (ob.RenderedForm == 1)   // was active line+label -> drop before switching form
                         RemoveOBObjects(ob);
+                    // Pine breaker fill: distinct break color at ~38 alpha (transp 85)
                     var rect = Chart.DrawRectangle(ob.ObjectBaseName + "_bx", ob.BarIndex, ob.Top, extBars, ob.Btm,
-                        Color.FromArgb(40, c.R, c.G, c.B));
+                        Color.FromArgb(38, breakC.R, breakC.G, breakC.B));
                     rect.IsFilled = true;
                     ob.RenderedForm = 2;
                 }
@@ -869,7 +926,8 @@ namespace cAlgo.Indicators
                     int obRight = ob.BarIndex + 10;
                     Chart.DrawTrendLine(ob.ObjectBaseName + "_ln", ob.BarIndex, lvl, obRight, lvl,
                         c, 2, LineStyle.Solid);
-                    StyledText(ob.ObjectBaseName + "_lbl", isBull ? "+OB" : "-OB", obRight, lvl, c);
+                    StyledText(ob.ObjectBaseName + "_lbl", isBull ? "+OB" : "-OB", obRight, lvl, c,
+                        isBull ? VerticalAlignment.Bottom : VerticalAlignment.Top, HorizontalAlignment.Right);
                     ob.RenderedForm = 1;
                 }
             }
@@ -952,16 +1010,19 @@ namespace cAlgo.Indicators
                     if (!ShowBPR)
                     {
                         var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(65, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
+                            Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
                         rect.IsFilled = true;
-                        rect.Color = Color.FromArgb(65, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B);
+                        rect.Color = Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B);
                         fvg.Rect = rect;
+                        DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
+                            fvg.StartBar, fvg.Top, BullFVGColor);
                     }
 
                     while (_bullFVGs.Count > VisibleFVGs)
                     {
                         var old = _bullFVGs[_bullFVGs.Count - 1];
                         Chart.RemoveObject(old.ObjectBaseName);
+                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
                         _bullFVGs.RemoveAt(_bullFVGs.Count - 1);
                     }
                 }
@@ -1002,16 +1063,19 @@ namespace cAlgo.Indicators
                     if (!ShowBPR)
                     {
                         var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(65, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
+                            Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
                         rect.IsFilled = true;
-                        rect.Color = Color.FromArgb(65, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B);
+                        rect.Color = Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B);
                         fvg.Rect = rect;
+                        DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
+                            fvg.StartBar, fvg.Top, BearFVGColor);
                     }
 
                     while (_bearFVGs.Count > VisibleFVGs)
                     {
                         var old = _bearFVGs[_bearFVGs.Count - 1];
                         Chart.RemoveObject(old.ObjectBaseName);
+                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
                         _bearFVGs.RemoveAt(_bearFVGs.Count - 1);
                     }
                 }
@@ -1036,6 +1100,10 @@ namespace cAlgo.Indicators
                 fvg.EndBar = index + 8;
                 SetRect(fvg.Rect, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm);
 
+                // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
+                if (!ShowBPR && lo < fvg.Top && fvg.Rect != null)
+                    fvg.Rect.LineStyle = LineStyle.Lines;
+
                 if (lo < fvg.Btm)
                 {
                     fvg.Active = false;
@@ -1045,7 +1113,7 @@ namespace cAlgo.Indicators
                     {
                         Chart.RemoveObject(fvg.ObjectBaseName);
                         var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(20, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
+                            Color.FromArgb(13, BullFVGBreakColor.R, BullFVGBreakColor.G, BullFVGBreakColor.B));
                         rect.IsFilled = true;
                         rect.LineStyle = LineStyle.Dots;
                         fvg.Rect = rect;
@@ -1062,6 +1130,10 @@ namespace cAlgo.Indicators
                 fvg.EndBar = index + 8;
                 SetRect(fvg.Rect, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm);
 
+                // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
+                if (!ShowBPR && hi > fvg.Btm && fvg.Rect != null)
+                    fvg.Rect.LineStyle = LineStyle.Lines;
+
                 if (hi > fvg.Top)
                 {
                     fvg.Active = false;
@@ -1071,7 +1143,7 @@ namespace cAlgo.Indicators
                     {
                         Chart.RemoveObject(fvg.ObjectBaseName);
                         var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(20, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
+                            Color.FromArgb(13, BearFVGBreakColor.R, BearFVGBreakColor.G, BearFVGBreakColor.B));
                         rect.IsFilled = true;
                         rect.LineStyle = LineStyle.Dots;
                         fvg.Rect = rect;
@@ -1126,14 +1198,16 @@ namespace cAlgo.Indicators
                     _bullBPRs.Insert(0, bpr);
 
                     var rect = Chart.DrawRectangle(bpr.ObjectBaseName, left, top, right, btm,
-                        Color.FromArgb(65, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
+                        Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
                     rect.IsFilled = true;
                     bpr.Rect = rect;
+                    DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BullFVGColor);
 
                     while (_bullBPRs.Count > VisibleFVGs)
                     {
                         var old = _bullBPRs[_bullBPRs.Count - 1];
                         Chart.RemoveObject(old.ObjectBaseName);
+                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
                         _bullBPRs.RemoveAt(_bullBPRs.Count - 1);
                     }
                 }
@@ -1171,14 +1245,16 @@ namespace cAlgo.Indicators
                     _bearBPRs.Insert(0, bpr);
 
                     var rect = Chart.DrawRectangle(bpr.ObjectBaseName, left, top, right, btm,
-                        Color.FromArgb(65, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
+                        Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
                     rect.IsFilled = true;
                     bpr.Rect = rect;
+                    DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BearFVGColor);
 
                     while (_bearBPRs.Count > VisibleFVGs)
                     {
                         var old = _bearBPRs[_bearBPRs.Count - 1];
                         Chart.RemoveObject(old.ObjectBaseName);
+                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
                         _bearBPRs.RemoveAt(_bearBPRs.Count - 1);
                     }
                 }
@@ -1192,11 +1268,11 @@ namespace cAlgo.Indicators
         {
             double hi = Bars.HighPrices[index];
             double lo = Bars.LowPrices[index];
-            UpdateBPRSide(_bullBPRs, hi, lo, index, BullFVGColor);
-            UpdateBPRSide(_bearBPRs, hi, lo, index, BearFVGColor);
+            UpdateBPRSide(_bullBPRs, hi, lo, index, BullFVGBreakColor);
+            UpdateBPRSide(_bearBPRs, hi, lo, index, BearFVGBreakColor);
         }
 
-        private void UpdateBPRSide(List<BPRZone> bprs, double hi, double lo, int index, Color c)
+        private void UpdateBPRSide(List<BPRZone> bprs, double hi, double lo, int index, Color breakC)
         {
             foreach (var bpr in bprs)
             {
@@ -1212,7 +1288,7 @@ namespace cAlgo.Indicators
                     bpr.EndBar = index;
                     Chart.RemoveObject(bpr.ObjectBaseName);
                     var rect = Chart.DrawRectangle(bpr.ObjectBaseName, bpr.StartBar, bpr.Top, bpr.EndBar, bpr.Btm,
-                        Color.FromArgb(20, c.R, c.G, c.B));
+                        Color.FromArgb(13, breakC.R, breakC.G, breakC.B));
                     rect.IsFilled = true;
                     rect.LineStyle = LineStyle.Dots;
                     bpr.Rect = rect;
@@ -1273,7 +1349,8 @@ namespace cAlgo.Indicators
                         Color.FromArgb(0, 0, 0, 0));
                     if (!head.BrokenBtm)
                         SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
-                    StyledText(head.ObjectBaseName + "_txt", "BSL", head.StartBar + 2, top, BuysideLiqColor);
+                    StyledText(head.ObjectBaseName + "_txt", "BSL", head.StartBar + 2, top, BuysideLiqColor,
+                        VerticalAlignment.Top);
                     return;
                 }
 
@@ -1292,7 +1369,8 @@ namespace cAlgo.Indicators
                     Color.FromArgb(0, 0, 0, 0));
                 liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
                     BuysideLiqColor, 1, LineStyle.Solid);
-                StyledText(liq.ObjectBaseName + "_txt", "BSL", startBar + 2, liq.Top, BuysideLiqColor);
+                StyledText(liq.ObjectBaseName + "_txt", "BSL", startBar + 2, liq.Top, BuysideLiqColor,
+                    VerticalAlignment.Top);
 
                 while (_buysideLiq.Count > VisibleLiq)
                 {
@@ -1350,7 +1428,8 @@ namespace cAlgo.Indicators
                         Color.FromArgb(0, 0, 0, 0));
                     if (!head.BrokenTop)
                         SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
-                    StyledText(head.ObjectBaseName + "_txt", "SSL", head.StartBar + 2, btm, SellsideLiqColor);
+                    StyledText(head.ObjectBaseName + "_txt", "SSL", head.StartBar + 2, btm, SellsideLiqColor,
+                        VerticalAlignment.Bottom);
                     return;
                 }
 
@@ -1369,7 +1448,8 @@ namespace cAlgo.Indicators
                     Color.FromArgb(0, 0, 0, 0));
                 liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
                     SellsideLiqColor, 1, LineStyle.Solid);
-                StyledText(liq.ObjectBaseName + "_txt", "SSL", startBar + 2, liq.Btm, SellsideLiqColor);
+                StyledText(liq.ObjectBaseName + "_txt", "SSL", startBar + 2, liq.Btm, SellsideLiqColor,
+                    VerticalAlignment.Bottom);
 
                 while (_sellsideLiq.Count > VisibleLiq)
                 {
@@ -1578,9 +1658,9 @@ namespace cAlgo.Indicators
                         _nwogZones.Insert(0, gap);
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", _friBar, top, index, btm,
-                            Color.FromArgb(128, 180, 181, 190));
+                            Color.FromArgb(128, NwogBoxColor.R, NwogBoxColor.G, NwogBoxColor.B));
                         gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", _friBar, mid, index, mid,
-                            Color.FromArgb(180, 255, 82, 82), 1, LineStyle.Dots);
+                            Color.FromArgb(184, NwogLineColor.R, NwogLineColor.G, NwogLineColor.B), 1, LineStyle.Dots);
 
                         while (_nwogZones.Count > MaxNWOG)
                         {
@@ -1612,9 +1692,9 @@ namespace cAlgo.Indicators
                         _ndogZones.Insert(0, gap);
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", index - 1, top, index, btm,
-                            Color.FromArgb(165, 77, 208, 225));
+                            Color.FromArgb(89, NdogBoxColor.R, NdogBoxColor.G, NdogBoxColor.B));
                         gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index - 1, mid, index, mid,
-                            Color.FromArgb(200, 255, 152, 0), 1, LineStyle.Dots);
+                            Color.FromArgb(204, NdogLineColor.R, NdogLineColor.G, NdogLineColor.B), 1, LineStyle.Dots);
 
                         while (_ndogZones.Count > MaxNDOG)
                         {
@@ -1644,13 +1724,13 @@ namespace cAlgo.Indicators
 
             // Full-height bands (emulates Pine bgcolor); alpha 18 ≈ Pine's 93% transparency.
             UpdateKzBand(_kzNY, ShowNY && InSessionTz(utcBar, _tzNewYork, 7, 0, 9, 0),
-                index, Color.FromArgb(18, 255, 93, 0));
+                index, Color.FromArgb(18, NYColor.R, NYColor.G, NYColor.B));
             UpdateKzBand(_kzLO, ShowLDNO && InSessionTz(utcBar, _tzLondon, 7, 0, 10, 0),
-                index, Color.FromArgb(18, 0, 188, 212));
+                index, Color.FromArgb(18, LondonOpenColor.R, LondonOpenColor.G, LondonOpenColor.B));
             UpdateKzBand(_kzLC, ShowLDNC && InSessionTz(utcBar, _tzLondon, 15, 0, 17, 0),
-                index, Color.FromArgb(18, 33, 87, 243));
+                index, Color.FromArgb(18, LondonCloseColor.R, LondonCloseColor.G, LondonCloseColor.B));
             UpdateKzBand(_kzAS, ShowAsian && InSessionTz(utcBar, _tzTokyo, 10, 0, 14, 0),
-                index, Color.FromArgb(18, 233, 30, 99));
+                index, Color.FromArgb(18, AsianColor.R, AsianColor.G, AsianColor.B));
         }
 
         private void UpdateKzBand(KzBand band, bool inSession, int index, Color css)
@@ -1724,12 +1804,12 @@ namespace cAlgo.Indicators
             if (largeBody && cl > op)
             {
                 Chart.DrawIcon("ICT_Disp_Up_" + index, ChartIconType.UpTriangle, index, lo,
-                    Color.FromArgb(255, 0, 255, 0));
+                    DisplacementUpColor);
             }
             else if (largeBody && cl < op)
             {
                 Chart.DrawIcon("ICT_Disp_Dn_" + index, ChartIconType.DownTriangle, index, hi,
-                    Color.FromArgb(255, 255, 0, 0));
+                    DisplacementDownColor);
             }
         }
 
@@ -1830,22 +1910,27 @@ namespace cAlgo.Indicators
             double df = one - zero;
             int plus = FibExtend ? Math.Max(50, last - rt + 50) : 50;
 
-            Color lvlCss = Color.FromArgb(200, 120, 123, 134);
-            Color diagCss = Color.FromArgb(140, 120, 123, 134);
+            // Pine per-level palette (silver scaffold, orange/yellow/green retracements) so the
+            // 0.618 "golden pocket" reads distinctly instead of blending into one gray.
+            Color silver = Color.FromArgb(242, 178, 181, 190);   // 0 / 1 anchors (transp 5)
+            Color silverFaint = Color.FromArgb(128, 178, 181, 190); // diagonal / vertical (transp 50)
+            Color orange = Color.FromArgb(191, 255, 152, 0);     // 0.236 / 0.786 (transp 25)
+            Color yellow = Color.FromArgb(191, 255, 235, 59);    // 0.382 / 0.618 / 1.618
+            Color green = Color.FromArgb(191, 76, 175, 80);      // 0.5
 
-            // Diagonal across the move + vertical projection at the right anchor
-            FibLine("diag", (int)x1, y1, (int)x2, y2, diagCss, LineStyle.Dots);
-            FibLine("vert", rt, zero, rt, zero + df * 1.618, diagCss, LineStyle.Dots);
+            // Diagonal (dashed) across the move + vertical projection (dotted) at the right anchor
+            FibLine("diag", (int)x1, y1, (int)x2, y2, silverFaint, LineStyle.Lines);
+            FibLine("vert", rt, zero, rt, zero + df * 1.618, silverFaint, LineStyle.Dots);
 
             // Levels (label : multiplier of df from the 0 anchor)
-            FibLevel("0",    rt, zero,             plus, lvlCss, "0");
-            FibLevel("0236", rt, zero + df * 0.236, plus, lvlCss, "0.236");
-            FibLevel("0382", rt, zero + df * 0.382, plus, lvlCss, "0.382");
-            FibLevel("0500", rt, zero + df * 0.500, plus, lvlCss, "0.5");
-            FibLevel("0618", rt, zero + df * 0.618, plus, lvlCss, "0.618");
-            FibLevel("0786", rt, zero + df * 0.786, plus, lvlCss, "0.786");
-            FibLevel("1",    rt, one,              plus, lvlCss, "1");
-            FibLevel("1618", rt, zero + df * 1.618, plus, lvlCss, "1.618");
+            FibLevel("0",    rt, zero,             plus, silver, "0");
+            FibLevel("0236", rt, zero + df * 0.236, plus, orange, "0.236");
+            FibLevel("0382", rt, zero + df * 0.382, plus, yellow, "0.382");
+            FibLevel("0500", rt, zero + df * 0.500, plus, green,  "0.5");
+            FibLevel("0618", rt, zero + df * 0.618, plus, yellow, "0.618");
+            FibLevel("0786", rt, zero + df * 0.786, plus, orange, "0.786");
+            FibLevel("1",    rt, one,              plus, silver, "1");
+            FibLevel("1618", rt, zero + df * 1.618, plus, yellow, "1.618");
         }
 
         // FVG / BPR / NWOG: two boxes, diagonal from left-most box's far corner to right-most box's.
@@ -1979,12 +2064,33 @@ namespace cAlgo.Indicators
             return "ICT_" + prefix + "_" + _objectCounter;
         }
 
-        // Consistent, compact label styling so the chart stays scannable.
-        private ChartText StyledText(string name, string text, int barIndex, double y, Color color)
+        // Consistent, compact label styling so the chart stays scannable. Alignment offsets the
+        // text off its anchor line (Pine label_up/label_down); size/bold are user-controllable and
+        // the global "Show Text Labels" toggle suppresses all text for a clean chart.
+        private ChartText StyledText(string name, string text, int barIndex, double y, Color color,
+            VerticalAlignment valign = VerticalAlignment.Center,
+            HorizontalAlignment halign = HorizontalAlignment.Center,
+            bool bold = false)
         {
+            if (!ShowLabels)
+            {
+                Chart.RemoveObject(name);
+                return null;
+            }
             var t = Chart.DrawText(name, text, barIndex, y, color);
-            t.FontSize = 9;
+            t.FontSize = LabelSize;
+            t.VerticalAlignment = valign;
+            t.HorizontalAlignment = halign;
+            t.IsBold = bold;
             return t;
+        }
+
+        // "FVG"/"IFVG"/"BPR" text tag inside a zone so boxes aren't anonymous (Pine box text).
+        private void DrawZoneLabel(string baseName, string text, int bar, double y, Color c)
+        {
+            if (ShowZoneLabels)
+                StyledText(baseName + "_zt", text, bar, y, Color.FromArgb(200, c.R, c.G, c.B),
+                    VerticalAlignment.Top, HorizontalAlignment.Left);
         }
 
         private void ClearMSObjects()
