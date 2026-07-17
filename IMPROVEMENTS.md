@@ -73,7 +73,10 @@ invalidated) / `UpTriangle` (bear OB invalidated) at the swing point.
 The cached-handle pattern (`ChartRectangle`/`ChartTrendLine` on the zone classes + `SetRect`/
 `SetLine`) is in place for FVG, killzones, and liquidity lines, and there are **no** remaining
 `Chart.FindObject` calls (the old `UpdateRectangle`/`UpdateTrendLine` helpers are gone). Market
-Structure is event-driven (draws only on MSS/BOS changes), not per-bar.
+Structure is event-driven: MSS draws only on direction flips, and BOS now dedupes against the last
+BOS/MSS level per direction (Pine `l_bos`/`l_mss` `get_y2()` check) so it no longer stacks a
+duplicate line every trending bar. `_msObjects` is capped (`TrimMSObjects`) to bound Historical-mode
+growth.
 
 The last real churner was `DrawOrderBlocks`, which removed **all** OB objects and recreated them
 with a fresh `NextName(...)` on every draw (unbounded object-counter growth + delete-all/recreate-

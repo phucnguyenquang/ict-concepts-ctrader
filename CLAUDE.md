@@ -29,16 +29,23 @@ behavior and visuals.
   `[Indicator(IsOverlay = true, AutoRescale = false, AccessRights = AccessRights.None)]`.
 - **`Initialize()`** — creates the ATR (`AverageTrueRange`, period = `AtrPeriod`, default 10) and
   instantiates all state lists / tracking fields.
-- **`Calculate(int index)`** — runs per bar. It has an early-exit history guard (needs
-  `MSLength`/`OBLength` + 2 bars) and a `_lastCalcIndex` guard to prevent double-calculation, then
-  dispatches to the per-module methods in this fixed order:
+- **`Calculate(int index)`** — cTrader calls this on every tick of the forming bar. To match
+  Pine's confirmed-bar semantics, detection is **deferred**: `Calculate` runs `ProcessBar(b)` for
+  a bar only once a later index appears (i.e. `b` has closed), tracked by `_lastCalcIndex`
+  (= highest bar handed to `ProcessBar`). This makes real-time results identical to a single-pass
+  historical run — signals fire on **bar close**, not intra-bar. `RenderLiveBar(index)` runs every
+  tick for last-bar-only visuals (OB extension, fib). `ProcessBar` dispatches the per-module
+  methods in this fixed order:
 
   `ZigZag → MarketStructure → OrderBlocks → FVG → BPR → VI → NWOG/NDOG → Liquidity → Killzones → Displacement`
 
+  (NWOG/NDOG is **not** gated by the Present 500-bar window — it needs Friday-close tracking across
+  all history.)
 - **Per-module pattern:** each concept is a `Calculate<X>()` (logic/state) + `Draw<X>()` (chart
   rendering) pair, e.g. `CalculateOrderBlocks()` / `DrawOrderBlocks()`.
-- **Mode:** `Present` clears and redraws objects each bar (real-time view); `Historical`
-  accumulates objects across all bars.
+- **Mode:** `Present` incrementally updates long-lived objects in place via cached handles (and
+  clears MS objects on each MSS flip / trims collections to their visible limits); `Historical`
+  accumulates objects across all bars. Neither mode does a full clear-and-redraw every bar.
 - **Custom data classes** (one per Pine UDT): `ZigZagPoint`, `SwingPoint`, `OrderBlock`,
   `FVGZone`, `BPRZone`, `LiqZone`, `VIZone`, `GapZone`.
 - **State fields** are `_`-prefixed (e.g. `_zzPoints`, `_bullishOBs`, `_mssDir`, `_objectCounter`).
@@ -141,7 +148,11 @@ See `IMPROVEMENTS.md` for the full review, including verified **false positives 
 
 - The Pine source is RTF-wrapped — strip/ignore RTF markup when reading it (or
   `textutil -convert txt "LuxAlgo ICT Concepts Indicator.rtf"`).
-- `Present` vs `Historical` Mode changes object lifecycle: Present clears & redraws each bar,
-  Historical accumulates — test both when touching any `Draw<X>()` method.
+- `Present` vs `Historical` Mode changes object lifecycle: Present bounds work to the last ~500
+  bars and updates objects in place (clearing MS objects on MSS flips, trimming to visible limits),
+  Historical accumulates across all bars — test both when touching any `Draw<X>()` method.
+- Detection runs on **closed** bars (`ProcessBar`), one call behind the live index; the last
+  forming bar isn't processed until it closes. This is intentional (Pine confirmed-bar parity) —
+  don't "fix" it by processing the live `index` directly, which reintroduces first-tick evaluation.
 - Killzone shading uses full-pane rectangles (`KzTop`/`KzBtm` = ±1e9) because cTrader has no
   `bgcolor`; this relies on `AutoRescale = false` (already set on the `[Indicator]`).
