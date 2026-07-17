@@ -33,6 +33,15 @@ namespace cAlgo.Indicators
 
         [Parameter("Label Size", DefaultValue = 9, MinValue = 6, MaxValue = 20, Group = "General")]
         public int LabelSize { get; set; }
+
+        // cTrader gives a ChartRectangle ONE colour for outline + fill, so every zone is drawn as a
+        // translucent fill rect + a crisp border rect on top (Pine's bgcolor/border_color split).
+        // Defaults are tuned for cTrader's dark theme rather than Pine-exact (25/89).
+        [Parameter("Zone Fill Opacity", DefaultValue = 45, MinValue = 0, MaxValue = 255, Group = "General")]
+        public int ZoneFillOpacity { get; set; }
+
+        [Parameter("Zone Border Opacity", DefaultValue = 160, MinValue = 0, MaxValue = 255, Group = "General")]
+        public int ZoneBorderOpacity { get; set; }
         #endregion
 
         #region Market Structure
@@ -271,29 +280,30 @@ namespace cAlgo.Indicators
             public int RenderedForm = 0;    // 0 = none, 1 = active (line+label), 2 = breaker (box)
         }
 
-        private class FVGZone
+        // A rectangular zone drawn as two cached rects: a translucent Fill and a crisp Border on top
+        // (cTrader gives one ChartRectangle a single colour for both). The Border also carries the
+        // lifecycle line-style: solid = active, dashed = touched, dotted = broken.
+        private class ZoneBox
         {
             public double Top;
             public double Btm;
             public int StartBar;
             public int EndBar;
             public bool Active = true;
-            public bool IsBullish;
-            public bool Broken = false;
             public string ObjectBaseName;
-            public ChartRectangle Rect; // cached handle -> update in place, no Chart.FindObject
+            public ChartRectangle Fill;    // cached handles -> update in place, no Chart.FindObject
+            public ChartRectangle Border;
         }
 
-        private class BPRZone
+        private class FVGZone : ZoneBox
         {
-            public double Top;
-            public double Btm;
-            public int StartBar;
-            public int EndBar;
-            public bool Active = true;
+            public bool IsBullish;
+            public bool Broken = false;
+        }
+
+        private class BPRZone : ZoneBox
+        {
             public int Pos;             // Pine 'pos': directional break sense (1 / -1 / 0)
-            public string ObjectBaseName;
-            public ChartRectangle Rect; // cached handle -> in-place extend / break restyle
         }
 
         private class LiqZone
@@ -911,10 +921,13 @@ namespace cAlgo.Indicators
                 {
                     if (ob.RenderedForm == 1)   // was active line+label -> drop before switching form
                         RemoveOBObjects(ob);
-                    // Pine breaker fill: distinct break color at ~38 alpha (transp 85)
+                    // Pine breaker: distinct break colour, drawn as fill + border like other zones
                     var rect = Chart.DrawRectangle(ob.ObjectBaseName + "_bx", ob.BarIndex, ob.Top, extBars, ob.Btm,
-                        Color.FromArgb(38, breakC.R, breakC.G, breakC.B));
+                        Color.FromArgb(ZoneFillOpacity, breakC.R, breakC.G, breakC.B));
                     rect.IsFilled = true;
+                    var bd = Chart.DrawRectangle(ob.ObjectBaseName + "_bd", ob.BarIndex, ob.Top, extBars, ob.Btm,
+                        Color.FromArgb(ZoneBorderOpacity, breakC.R, breakC.G, breakC.B));
+                    bd.IsFilled = false;
                     ob.RenderedForm = 2;
                 }
                 else
@@ -936,6 +949,7 @@ namespace cAlgo.Indicators
         private void RemoveOBObjects(OrderBlock ob)
         {
             Chart.RemoveObject(ob.ObjectBaseName + "_bx");
+            Chart.RemoveObject(ob.ObjectBaseName + "_bd");
             Chart.RemoveObject(ob.ObjectBaseName + "_ln");
             Chart.RemoveObject(ob.ObjectBaseName + "_lbl");
             ob.RenderedForm = 0;
@@ -991,7 +1005,7 @@ namespace cAlgo.Indicators
                     head.Btm = btm;
                     head.Active = true;
                     if (!ShowBPR)
-                        SetRect(head.Rect, head.StartBar, head.Top, head.EndBar, head.Btm);
+                        SetZoneRects(head);
                 }
                 else
                 {
@@ -1009,20 +1023,14 @@ namespace cAlgo.Indicators
 
                     if (!ShowBPR)
                     {
-                        var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
-                        rect.IsFilled = true;
-                        rect.Color = Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B);
-                        fvg.Rect = rect;
+                        DrawActiveZone(fvg, BullFVGColor);
                         DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
                             fvg.StartBar, fvg.Top, BullFVGColor);
                     }
 
                     while (_bullFVGs.Count > VisibleFVGs)
                     {
-                        var old = _bullFVGs[_bullFVGs.Count - 1];
-                        Chart.RemoveObject(old.ObjectBaseName);
-                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
+                        RemoveZoneBox(_bullFVGs[_bullFVGs.Count - 1]);
                         _bullFVGs.RemoveAt(_bullFVGs.Count - 1);
                     }
                 }
@@ -1044,7 +1052,7 @@ namespace cAlgo.Indicators
                     head.Btm = btm;
                     head.Active = true;
                     if (!ShowBPR)
-                        SetRect(head.Rect, head.StartBar, head.Top, head.EndBar, head.Btm);
+                        SetZoneRects(head);
                 }
                 else
                 {
@@ -1062,20 +1070,14 @@ namespace cAlgo.Indicators
 
                     if (!ShowBPR)
                     {
-                        var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
-                        rect.IsFilled = true;
-                        rect.Color = Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B);
-                        fvg.Rect = rect;
+                        DrawActiveZone(fvg, BearFVGColor);
                         DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
                             fvg.StartBar, fvg.Top, BearFVGColor);
                     }
 
                     while (_bearFVGs.Count > VisibleFVGs)
                     {
-                        var old = _bearFVGs[_bearFVGs.Count - 1];
-                        Chart.RemoveObject(old.ObjectBaseName);
-                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
+                        RemoveZoneBox(_bearFVGs[_bearFVGs.Count - 1]);
                         _bearFVGs.RemoveAt(_bearFVGs.Count - 1);
                     }
                 }
@@ -1096,13 +1098,13 @@ namespace cAlgo.Indicators
                 var fvg = _bullFVGs[i];
                 if (!fvg.Active) continue;
 
-                // Extend active FVG (update the cached handle in place)
+                // Extend active FVG (update the cached handles in place)
                 fvg.EndBar = index + 8;
-                SetRect(fvg.Rect, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm);
+                SetZoneRects(fvg);
 
                 // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
-                if (!ShowBPR && lo < fvg.Top && fvg.Rect != null)
-                    fvg.Rect.LineStyle = LineStyle.Lines;
+                if (!ShowBPR && lo < fvg.Top)
+                    SetZoneBorderStyle(fvg, LineStyle.Lines);
 
                 if (lo < fvg.Btm)
                 {
@@ -1110,14 +1112,7 @@ namespace cAlgo.Indicators
                     fvg.Broken = true;
                     fvg.EndBar = index;
                     if (!ShowBPR)
-                    {
-                        Chart.RemoveObject(fvg.ObjectBaseName);
-                        var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(13, BullFVGBreakColor.R, BullFVGBreakColor.G, BullFVGBreakColor.B));
-                        rect.IsFilled = true;
-                        rect.LineStyle = LineStyle.Dots;
-                        fvg.Rect = rect;
-                    }
+                        DrawBrokenZone(fvg, BullFVGBreakColor);
                 }
             }
 
@@ -1128,11 +1123,11 @@ namespace cAlgo.Indicators
                 if (!fvg.Active) continue;
 
                 fvg.EndBar = index + 8;
-                SetRect(fvg.Rect, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm);
+                SetZoneRects(fvg);
 
                 // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
-                if (!ShowBPR && hi > fvg.Btm && fvg.Rect != null)
-                    fvg.Rect.LineStyle = LineStyle.Lines;
+                if (!ShowBPR && hi > fvg.Btm)
+                    SetZoneBorderStyle(fvg, LineStyle.Lines);
 
                 if (hi > fvg.Top)
                 {
@@ -1140,14 +1135,7 @@ namespace cAlgo.Indicators
                     fvg.Broken = true;
                     fvg.EndBar = index;
                     if (!ShowBPR)
-                    {
-                        Chart.RemoveObject(fvg.ObjectBaseName);
-                        var rect = Chart.DrawRectangle(fvg.ObjectBaseName, fvg.StartBar, fvg.Top, fvg.EndBar, fvg.Btm,
-                            Color.FromArgb(13, BearFVGBreakColor.R, BearFVGBreakColor.G, BearFVGBreakColor.B));
-                        rect.IsFilled = true;
-                        rect.LineStyle = LineStyle.Dots;
-                        fvg.Rect = rect;
-                    }
+                        DrawBrokenZone(fvg, BearFVGBreakColor);
                 }
             }
         }
@@ -1180,7 +1168,7 @@ namespace cAlgo.Indicators
                     if (head.Active)
                     {
                         head.EndBar = right;
-                        SetRect(head.Rect, head.StartBar, head.Top, right, head.Btm);
+                        SetZoneRects(head);
                     }
                 }
                 else
@@ -1197,17 +1185,12 @@ namespace cAlgo.Indicators
                     };
                     _bullBPRs.Insert(0, bpr);
 
-                    var rect = Chart.DrawRectangle(bpr.ObjectBaseName, left, top, right, btm,
-                        Color.FromArgb(25, BullFVGColor.R, BullFVGColor.G, BullFVGColor.B));
-                    rect.IsFilled = true;
-                    bpr.Rect = rect;
+                    DrawActiveZone(bpr, BullFVGColor);
                     DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BullFVGColor);
 
                     while (_bullBPRs.Count > VisibleFVGs)
                     {
-                        var old = _bullBPRs[_bullBPRs.Count - 1];
-                        Chart.RemoveObject(old.ObjectBaseName);
-                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
+                        RemoveZoneBox(_bullBPRs[_bullBPRs.Count - 1]);
                         _bullBPRs.RemoveAt(_bullBPRs.Count - 1);
                     }
                 }
@@ -1227,7 +1210,7 @@ namespace cAlgo.Indicators
                     if (head.Active)
                     {
                         head.EndBar = right;
-                        SetRect(head.Rect, head.StartBar, head.Top, right, head.Btm);
+                        SetZoneRects(head);
                     }
                 }
                 else
@@ -1244,26 +1227,21 @@ namespace cAlgo.Indicators
                     };
                     _bearBPRs.Insert(0, bpr);
 
-                    var rect = Chart.DrawRectangle(bpr.ObjectBaseName, left, top, right, btm,
-                        Color.FromArgb(25, BearFVGColor.R, BearFVGColor.G, BearFVGColor.B));
-                    rect.IsFilled = true;
-                    bpr.Rect = rect;
+                    DrawActiveZone(bpr, BearFVGColor);
                     DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BearFVGColor);
 
                     while (_bearBPRs.Count > VisibleFVGs)
                     {
-                        var old = _bearBPRs[_bearBPRs.Count - 1];
-                        Chart.RemoveObject(old.ObjectBaseName);
-                        Chart.RemoveObject(old.ObjectBaseName + "_zt");
+                        RemoveZoneBox(_bearBPRs[_bearBPRs.Count - 1]);
                         _bearBPRs.RemoveAt(_bearBPRs.Count - 1);
                     }
                 }
             }
         }
 
-        // Pine BPR break loop: extend active zones to bar+8, and break (dotted + inactive, stop
-        // extending) when price violates the zone in its `pos` direction. Bull and bear share the
-        // same pos-driven logic. The intermediate "dashed touch" state is deferred (Tier-4 visual).
+        // Pine BPR break loop: extend active zones to bar+8, mark them dashed once price touches the
+        // zone in its `pos` direction, and break them (dotted + inactive, stop extending) once price
+        // violates it. Bull and bear share the same pos-driven logic.
         private void UpdateBPRBreaks(int index)
         {
             double hi = Bars.HighPrices[index];
@@ -1279,19 +1257,18 @@ namespace cAlgo.Indicators
                 if (!bpr.Active) continue;
 
                 bpr.EndBar = index + 8;
-                SetRect(bpr.Rect, bpr.StartBar, bpr.Top, bpr.EndBar, bpr.Btm);
+                SetZoneRects(bpr);
+
+                // Touched: price has entered the zone from its `pos` side but not cleared it
+                if ((bpr.Pos == -1 && hi > bpr.Btm) || (bpr.Pos == 1 && lo < bpr.Top))
+                    SetZoneBorderStyle(bpr, LineStyle.Lines);
 
                 bool broke = (bpr.Pos == -1 && hi > bpr.Top) || (bpr.Pos == 1 && lo < bpr.Btm);
                 if (broke)
                 {
                     bpr.Active = false;
                     bpr.EndBar = index;
-                    Chart.RemoveObject(bpr.ObjectBaseName);
-                    var rect = Chart.DrawRectangle(bpr.ObjectBaseName, bpr.StartBar, bpr.Top, bpr.EndBar, bpr.Btm,
-                        Color.FromArgb(13, breakC.R, breakC.G, breakC.B));
-                    rect.IsFilled = true;
-                    rect.LineStyle = LineStyle.Dots;
-                    bpr.Rect = rect;
+                    DrawBrokenZone(bpr, breakC);
                 }
             }
         }
@@ -2083,6 +2060,50 @@ namespace cAlgo.Indicators
             t.HorizontalAlignment = halign;
             t.IsBold = bold;
             return t;
+        }
+
+        // Draw (or update) a zone's fill + border rects. Draw-by-name is idempotent in cTrader, so
+        // this doubles as the restyle path — no remove-then-recreate. Fill is always drawn BEFORE
+        // the border because paint order is creation order (cTrader has no z-index).
+        private void DrawZoneBox(ZoneBox z, Color c, int fillAlpha, int borderAlpha, LineStyle borderStyle)
+        {
+            z.Fill = Chart.DrawRectangle(z.ObjectBaseName, z.StartBar, z.Top, z.EndBar, z.Btm,
+                Color.FromArgb(fillAlpha, c.R, c.G, c.B));
+            z.Fill.IsFilled = true;
+            z.Fill.Color = Color.FromArgb(fillAlpha, c.R, c.G, c.B);
+
+            z.Border = Chart.DrawRectangle(z.ObjectBaseName + "_bd", z.StartBar, z.Top, z.EndBar, z.Btm,
+                Color.FromArgb(borderAlpha, c.R, c.G, c.B));
+            z.Border.IsFilled = false;
+            z.Border.Color = Color.FromArgb(borderAlpha, c.R, c.G, c.B);
+            z.Border.LineStyle = borderStyle;
+        }
+
+        // Active zone at the user's opacity; broken zones derive from the same params so the
+        // active > broken hierarchy survives any tuning.
+        private void DrawActiveZone(ZoneBox z, Color c) =>
+            DrawZoneBox(z, c, ZoneFillOpacity, ZoneBorderOpacity, LineStyle.Solid);
+
+        private void DrawBrokenZone(ZoneBox z, Color breakC) =>
+            DrawZoneBox(z, breakC, ZoneFillOpacity / 3, ZoneBorderOpacity / 2, LineStyle.Dots);
+
+        private void SetZoneRects(ZoneBox z)
+        {
+            SetRect(z.Fill, z.StartBar, z.Top, z.EndBar, z.Btm);
+            SetRect(z.Border, z.StartBar, z.Top, z.EndBar, z.Btm);
+        }
+
+        private void SetZoneBorderStyle(ZoneBox z, LineStyle style)
+        {
+            if (z.Border != null)
+                z.Border.LineStyle = style;
+        }
+
+        private void RemoveZoneBox(ZoneBox z)
+        {
+            Chart.RemoveObject(z.ObjectBaseName);
+            Chart.RemoveObject(z.ObjectBaseName + "_bd");
+            Chart.RemoveObject(z.ObjectBaseName + "_zt");
         }
 
         // "FVG"/"IFVG"/"BPR" text tag inside a zone so boxes aren't anonymous (Pine box text).
