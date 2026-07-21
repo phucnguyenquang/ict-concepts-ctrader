@@ -319,10 +319,10 @@ namespace cAlgo.Indicators
             public ChartRectangle Border;
         }
 
+        // Direction and broken-ness are not stored: the bull/bear list a zone lives in carries its
+        // direction, and ZoneBox.Active carries its state.
         private class FVGZone : ZoneBox
         {
-            public bool IsBullish;
-            public bool Broken = false;
         }
 
         private class BPRZone : ZoneBox
@@ -339,7 +339,6 @@ namespace cAlgo.Indicators
             public bool Broken = false;
             public bool BrokenTop = false;
             public bool BrokenBtm = false;
-            public bool IsBuyside;
             public string ObjectBaseName;
             public ChartTrendLine Line; // cached handle -> update in place, no Chart.FindObject
         }
@@ -349,7 +348,6 @@ namespace cAlgo.Indicators
             public double Line1Price;
             public double Line2Price;
             public int StartBar;
-            public bool IsBullish;
             public string ObjectBaseName;
         }
 
@@ -367,7 +365,6 @@ namespace cAlgo.Indicators
             // extend.right, which cTrader lacks; that visual span is not the logical edge.
             public int GapEndBar;
             public string ObjectBaseName;
-            public bool IsNWOG;
             public ChartRectangle Box;  // cached handles -> extend right edge each bar (Pine extend.right)
             public ChartTrendLine Line;
         }
@@ -471,10 +468,25 @@ namespace cAlgo.Indicators
         // How many OBs to keep per side relative to the visible count (see TrimOBs).
         private const int ObRetentionFactor = 4;
 
+        // --- Right-edge extensions, in bars, carried over from the Pine source ---
+        private const int ZoneExtend = 8;    // FVG / BPR boxes: Pine `bar_index +8`
+        private const int LiqExtend = 3;     // liquidity + VI: Pine `n +3`
+        private const int ObLineExtend = 10; // active OB line: Pine `loc -> loc +10`
+        private const int ObBoxExtend = 20;  // breaker OB box
+        private const int FibProject = 50;   // fib level projection beyond the right anchor
+
+        // --- Fill/border alphas (Pine color.new transparency, inverted to 0-255 alpha) ---
+        private const int BrokenLiqFillAlpha = 25;
+        private const int KzBandAlpha = 18;    // Pine 93% transparent
+        private const int NwogBoxAlpha = 128;
+        private const int NwogLineAlpha = 184;
+        private const int NdogBoxAlpha = 89;
+        private const int NdogLineAlpha = 204;
+        private const int ZoneLabelAlpha = 200;
+
         // Tracking
         private double _friClose;
         private int _friBar;
-        private DayOfWeek _prevDayOfWeek;
         private int _objectCounter = 0;
         private int _lastCalcIndex = -1;
 
@@ -499,7 +511,6 @@ namespace cAlgo.Indicators
             _viZones = new List<VIZone>();
             _nwogZones = new List<GapZone>();
             _ndogZones = new List<GapZone>();
-            _prevDayOfWeek = DayOfWeek.Sunday;
             _friClose = double.NaN; // so the "Friday seen" guard in NWOG works
 
             // Reset all scalar/tracking state so a re-Initialize (recalc, timeframe change) starts
@@ -562,9 +573,9 @@ namespace cAlgo.Indicators
         // bar's own index (final OHLC), so results match a single-pass historical calculation.
         private void ProcessBar(int index)
         {
-            bool isPresent = Mode == ModeOption.Present
-                ? (Bars.ClosePrices.Count - 1 - index) <= PresentWindow
-                : true;
+            // Pine: `per = i_mode == 'Present' ? last_bar_index - bar_index <= 500 : true`
+            bool isPresent = Mode != ModeOption.Present
+                || (Bars.ClosePrices.Count - 1 - index) <= PresentWindow;
 
             double atr = _atr.Result[index];
             double liqA = 10.0 / LiqMargin;
@@ -669,7 +680,7 @@ namespace cAlgo.Indicators
 
                 // Buyside Liquidity detection
                 if (ShowLiquidity && isPresent && _zzPoints.Count > 0)
-                    DetectBuysideLiquidity(ph.Value, atr, liqA, index);
+                    DetectLiquidity(true, ph.Value, atr, liqA, index);
             }
 
             if (pl.HasValue)
@@ -689,7 +700,7 @@ namespace cAlgo.Indicators
 
                 // Sellside Liquidity detection
                 if (ShowLiquidity && isPresent && _zzPoints.Count > 0)
-                    DetectSellsideLiquidity(pl.Value, atr, liqA, index);
+                    DetectLiquidity(false, pl.Value, atr, liqA, index);
             }
         }
 
@@ -738,16 +749,8 @@ namespace cAlgo.Indicators
                 _lastMssLvlUp = highLevel;         // tracked even when the MSS line is hidden
 
                 if (ShowMSS)
-                {
-                    string name = NextName("MSS_Bull");
-                    Chart.DrawTrendLine(name, highBar, highLevel, index, highLevel,
-                        MSSBullColor, 1, LineStyle.Solid);
-                    string lblName = NextName("MSS_Bull_Lbl");
-                    StyledText(lblName, "MSS", (highBar + index) / 2, highLevel,
-                        MSSBullColor, VerticalAlignment.Top, HorizontalAlignment.Center, true);
-                    _msObjects.Add(name);
-                    _msObjects.Add(lblName);
-                }
+                    DrawMSLevel("MSS_Bull", "MSS", highBar, highLevel, index, MSSBullColor,
+                        LineStyle.Solid, VerticalAlignment.Top, true);
             }
             // MSS Bearish
             else if (cl < lowLevel && _zzPoints[iL].Direction == -1 && _mssDir > -1)
@@ -762,30 +765,16 @@ namespace cAlgo.Indicators
                 _lastMssLvlDn = lowLevel;          // tracked even when the MSS line is hidden
 
                 if (ShowMSS)
-                {
-                    string name = NextName("MSS_Bear");
-                    Chart.DrawTrendLine(name, lowBar, lowLevel, index, lowLevel,
-                        MSSBearColor, 1, LineStyle.Solid);
-                    string lblName = NextName("MSS_Bear_Lbl");
-                    StyledText(lblName, "MSS", (lowBar + index) / 2, lowLevel,
-                        MSSBearColor, VerticalAlignment.Bottom, HorizontalAlignment.Center, true);
-                    _msObjects.Add(name);
-                    _msObjects.Add(lblName);
-                }
+                    DrawMSLevel("MSS_Bear", "MSS", lowBar, lowLevel, index, MSSBearColor,
+                        LineStyle.Solid, VerticalAlignment.Bottom, true);
             }
             // BOS Bullish — only when this level differs from the last BOS and last MSS level
             else if (_mssDir == 1 && cl > highLevel && _zzPoints[iH].Direction == 1 && ShowBOS
                      && (double.IsNaN(_lastBosLvlUp) || highLevel != _lastBosLvlUp)
                      && (double.IsNaN(_lastMssLvlUp) || highLevel != _lastMssLvlUp))
             {
-                string name = NextName("BOS_Bull");
-                Chart.DrawTrendLine(name, highBar, highLevel, index, highLevel,
-                    BOSBullColor, 1, LineStyle.Dots);
-                string lblName = NextName("BOS_Bull_Lbl");
-                StyledText(lblName, "BOS", (highBar + index) / 2, highLevel,
-                    BOSBullColor, VerticalAlignment.Top);
-                _msObjects.Add(name);
-                _msObjects.Add(lblName);
+                DrawMSLevel("BOS_Bull", "BOS", highBar, highLevel, index, BOSBullColor,
+                    LineStyle.Dots, VerticalAlignment.Top, false);
                 _lastBosLvlUp = highLevel;
             }
             // BOS Bearish — only when this level differs from the last BOS and last MSS level
@@ -793,18 +782,27 @@ namespace cAlgo.Indicators
                      && (double.IsNaN(_lastBosLvlDn) || lowLevel != _lastBosLvlDn)
                      && (double.IsNaN(_lastMssLvlDn) || lowLevel != _lastMssLvlDn))
             {
-                string name = NextName("BOS_Bear");
-                Chart.DrawTrendLine(name, lowBar, lowLevel, index, lowLevel,
-                    BOSBearColor, 1, LineStyle.Dots);
-                string lblName = NextName("BOS_Bear_Lbl");
-                StyledText(lblName, "BOS", (lowBar + index) / 2, lowLevel,
-                    BOSBearColor, VerticalAlignment.Bottom);
-                _msObjects.Add(name);
-                _msObjects.Add(lblName);
+                DrawMSLevel("BOS_Bear", "BOS", lowBar, lowLevel, index, BOSBearColor,
+                    LineStyle.Dots, VerticalAlignment.Bottom, false);
                 _lastBosLvlDn = lowLevel;
             }
 
             TrimMSObjects();
+        }
+
+        // MSS and BOS, bull and bear, all render the same way: a horizontal line from the swing bar
+        // to the breaking bar, with a centred tag at its midpoint. Only the colour, line style,
+        // label side, and weight differ.
+        private void DrawMSLevel(string prefix, string text, int fromBar, double level, int index,
+            Color css, LineStyle style, VerticalAlignment valign, bool bold)
+        {
+            string name = NextName(prefix);
+            Chart.DrawTrendLine(name, fromBar, level, index, level, css, 1, style);
+            string lblName = NextName(prefix + "_Lbl");
+            StyledText(lblName, text, (fromBar + index) / 2, level, css,
+                valign, HorizontalAlignment.Center, bold);
+            _msObjects.Add(name);
+            _msObjects.Add(lblName);
         }
 
         // Pine caps its BOS arrays at 200/side; bound Historical-mode growth (Present mode already
@@ -864,127 +862,113 @@ namespace cAlgo.Indicators
             if (cl > _swingTop.Price && !_swingTop.Crossed && !double.IsNaN(_swingTop.Price))
             {
                 _swingTop.Crossed = true;
-                double minima = maxP;
-                double maxima = minP;
-                int loc = index;
-
-                int dist = index - _swingTop.BarIndex;
-                for (int i = 1; i < dist; i++)
-                {
-                    double iMin = UseBody ? Math.Min(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.LowPrices[index - i];
-                    double iMax = UseBody ? Math.Max(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.HighPrices[index - i];
-                    // Pine: `minima := math.min(min[i], minima)` then `maxima := minima == min[i] ? ...`
-                    // -- the equality still holds on a tie, so Pine takes the OLDER bar. i counts
-                    // backwards, so <= reproduces that; strict < kept the newer bar and picked a
-                    // different OB anchor and Top whenever two bars shared an extreme.
-                    if (iMin <= minima)
-                    {
-                        minima = iMin;
-                        maxima = iMax;
-                        loc = index - i;
-                    }
-                }
-                _bullishOBs.Insert(0, new OrderBlock { Top = maxima, Btm = minima, BarIndex = loc, ObjectBaseName = NextName("BullOB") });
-                TrimOBs(_bullishOBs, ShowBullOB);
+                ScanForOB(true, _swingTop, index, maxP, minP);
             }
 
-            // Update bullish OBs
-            int blConf = 0;
-            for (int i = _bullishOBs.Count - 1; i >= 0; i--)
-            {
-                var ob = _bullishOBs[i];
-                if (!ob.Breaker)
-                {
-                    if (Math.Min(cl, op) < ob.Btm)
-                    {
-                        ob.Breaker = true;
-                        ob.BreakBarIndex = index;
-                    }
-                }
-                else
-                {
-                    if (cl > ob.Top)
-                    {
-                        RemoveOBObjects(ob);
-                        _bullishOBs.RemoveAt(i);
-                    }
-                    else if (i < ShowBullOB && _swingTop.Price < ob.Top && _swingTop.Price > ob.Btm)
-                        blConf = 1; // broken bull OB re-tested by current swing = polarity change
-                }
-            }
+            int blConf = UpdateOBSide(_bullishOBs, true, _swingTop, ShowBullOB, cl, op, index);
             // Historical polarity-change marker (Pine: showLabels), edge-triggered
-            if (ShowOBLabels && blConf > _blBrkConf && !double.IsNaN(_swingTop.Price))
-            {
-                string name = NextName("OBLbl_Bl");
-                Chart.DrawIcon(name, ChartIconType.DownTriangle,
-                    _swingTop.BarIndex, _swingTop.Price, BearOBColor);
-                TrackMarker(_obIconObjects, name);
-            }
+            DrawPolarityMarker(blConf > _blBrkConf, _swingTop, "OBLbl_Bl",
+                ChartIconType.DownTriangle, BearOBColor);
             _blBrkConf = blConf;
 
             // Bearish OB: close breaks below swing low
             if (cl < _swingBtm.Price && !_swingBtm.Crossed && !double.IsNaN(_swingBtm.Price))
             {
                 _swingBtm.Crossed = true;
-                double maxima = minP;
-                double minima = maxP;
-                int loc = index;
-
-                int dist = index - _swingBtm.BarIndex;
-                for (int i = 1; i < dist; i++)
-                {
-                    double iMax = UseBody ? Math.Max(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.HighPrices[index - i];
-                    double iMin = UseBody ? Math.Min(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.LowPrices[index - i];
-                    // Mirror of the bullish scan: Pine's `maxima == max[i]` holds on a tie, so the
-                    // older bar wins. See the comment there.
-                    if (iMax >= maxima)
-                    {
-                        maxima = iMax;
-                        minima = iMin;
-                        loc = index - i;
-                    }
-                }
-                _bearishOBs.Insert(0, new OrderBlock { Top = maxima, Btm = minima, BarIndex = loc, ObjectBaseName = NextName("BearOB") });
-                TrimOBs(_bearishOBs, ShowBearOB);
+                ScanForOB(false, _swingBtm, index, maxP, minP);
             }
 
-            // Update bearish OBs
-            int brConf = 0;
-            for (int i = _bearishOBs.Count - 1; i >= 0; i--)
+            int brConf = UpdateOBSide(_bearishOBs, false, _swingBtm, ShowBearOB, cl, op, index);
+            DrawPolarityMarker(brConf > _brBrkConf, _swingBtm, "OBLbl_Br",
+                ChartIconType.UpTriangle, BullOBColor);
+            _brBrkConf = brConf;
+        }
+
+        // Walk back from the breaking bar to the swing that was broken, looking for the bar holding
+        // the extreme that anchors the OB: the lowest low for a bullish OB, the highest high for a
+        // bearish one. Each candidate contributes both its edges -- the driving extreme becomes one
+        // side of the zone and the same bar's opposite extreme becomes the other.
+        private void ScanForOB(bool isBull, SwingPoint swing, int index, double maxP, double minP)
+        {
+            double best = isBull ? maxP : minP;        // running driving extreme (Pine minima/maxima)
+            double companion = isBull ? minP : maxP;   // that bar's other edge
+            int loc = index;
+
+            int dist = index - swing.BarIndex;
+            for (int i = 1; i < dist; i++)
             {
-                var ob = _bearishOBs[i];
+                double iMin = UseBody ? Math.Min(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.LowPrices[index - i];
+                double iMax = UseBody ? Math.Max(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.HighPrices[index - i];
+                double drive = isBull ? iMin : iMax;
+
+                // Pine: `minima := math.min(min[i], minima)` then `maxima := minima == min[i] ? ...`
+                // -- the equality still holds on a tie, so Pine takes the OLDER bar. i counts
+                // backwards, so <= / >= reproduces that; a strict comparison kept the newer bar and
+                // picked a different OB anchor whenever two bars shared an extreme.
+                if (isBull ? drive <= best : drive >= best)
+                {
+                    best = drive;
+                    companion = isBull ? iMax : iMin;
+                    loc = index - i;
+                }
+            }
+
+            var obs = isBull ? _bullishOBs : _bearishOBs;
+            obs.Insert(0, new OrderBlock
+            {
+                Top = isBull ? companion : best,
+                Btm = isBull ? best : companion,
+                BarIndex = loc,
+                ObjectBaseName = NextName(isBull ? "BullOB" : "BearOB")
+            });
+            TrimOBs(obs, isBull ? ShowBullOB : ShowBearOB);
+        }
+
+        // Advance every OB on one side through its lifecycle and report whether a broken OB was
+        // re-tested by the current swing (Pine's polarity-change confirmation).
+        private int UpdateOBSide(List<OrderBlock> obs, bool isBull, SwingPoint swing, int visible,
+            double cl, double op, int index)
+        {
+            int conf = 0;
+            for (int i = obs.Count - 1; i >= 0; i--)
+            {
+                var ob = obs[i];
+
                 if (!ob.Breaker)
                 {
-                    if (Math.Max(cl, op) > ob.Top)
+                    // Mitigated: the body closes through the zone against its direction.
+                    if (isBull ? Math.Min(cl, op) < ob.Btm : Math.Max(cl, op) > ob.Top)
                     {
                         ob.Breaker = true;
                         ob.BreakBarIndex = index;
                     }
+                    continue;
                 }
-                else
+
+                // Fully invalidated once price clears the far edge.
+                if (isBull ? cl > ob.Top : cl < ob.Btm)
                 {
-                    if (cl < ob.Btm)
-                    {
-                        RemoveOBObjects(ob);
-                        _bearishOBs.RemoveAt(i);
-                    }
-                    else if (i < ShowBearOB && _swingBtm.Price > ob.Btm && _swingBtm.Price < ob.Top)
-                        brConf = 1; // broken bear OB re-tested by current swing = polarity change
+                    RemoveOBObjects(ob);
+                    obs.RemoveAt(i);
                 }
+                else if (i < visible && swing.Price > ob.Btm && swing.Price < ob.Top)
+                    conf = 1;
             }
-            if (ShowOBLabels && brConf > _brBrkConf && !double.IsNaN(_swingBtm.Price))
-            {
-                string name = NextName("OBLbl_Br");
-                Chart.DrawIcon(name, ChartIconType.UpTriangle,
-                    _swingBtm.BarIndex, _swingBtm.Price, BullOBColor);
-                TrackMarker(_obIconObjects, name);
-            }
-            _brBrkConf = brConf;
+            return conf;
+        }
+
+        private void DrawPolarityMarker(bool triggered, SwingPoint swing, string prefix,
+            ChartIconType icon, Color css)
+        {
+            if (!ShowOBLabels || !triggered || double.IsNaN(swing.Price)) return;
+            string name = NextName(prefix);
+            Chart.DrawIcon(name, icon, swing.BarIndex, swing.Price, css);
+            TrackMarker(_obIconObjects, name);
         }
 
         private void DrawOrderBlocks(int index)
         {
-            int extBars = index + 20;
+            int extBars = index + ObBoxExtend;
             DrawOBSide(_bullishOBs, ShowBullOB, BullOBColor, BullOBBreakColor, true, extBars);
             DrawOBSide(_bearishOBs, ShowBearOB, BearOBColor, BearOBBreakColor, false, extBars);
         }
@@ -1028,7 +1012,7 @@ namespace cAlgo.Indicators
                 {
                     // Pine active OB: short line from the OB origin (loc -> loc+10), not a long ray.
                     // Fixed geometry, so after the first draw this never needs touching again.
-                    int obRight = ob.BarIndex + 10;
+                    int obRight = ob.BarIndex + ObLineExtend;
                     if (!ob.NeedsRedraw(obRight, 1)) continue;
                     if (ob.RenderedForm == 2)   // was breaker box -> drop before switching form
                         RemoveOBObjects(ob);
@@ -1081,27 +1065,15 @@ namespace cAlgo.Indicators
 
             double cl1 = Bars.ClosePrices[index - 1];
             double op1 = Bars.OpenPrices[index - 1];
-            double hi1 = Bars.HighPrices[index - 1];
-            double lo1 = Bars.LowPrices[index - 1];
             double hi0 = Bars.HighPrices[index];
             double lo0 = Bars.LowPrices[index];
             double hi2 = Bars.HighPrices[index - 2];
             double lo2 = Bars.LowPrices[index - 2];
 
-            double body1 = Math.Abs(cl1 - op1);
-            double meanBody = MeanBody(index - 1, MSLength);
-            double mx1 = Math.Max(cl1, op1);
-            double mn1 = Math.Min(cl1, op1);
-
-            bool largeBodyUp = body1 > meanBody
-                && (hi1 - mx1 < body1 * BodyPercent)
-                && (mn1 - lo1 < body1 * BodyPercent)
-                && cl1 > op1;
-
-            bool largeBodyDn = body1 > meanBody
-                && (hi1 - mx1 < body1 * BodyPercent)
-                && (mn1 - lo1 < body1 * BodyPercent)
-                && cl1 < op1;
+            // Pine's L_body, evaluated on the middle bar of the three-bar pattern.
+            bool largeBody = IsLargeBody(index - 1);
+            bool largeBodyUp = largeBody && cl1 > op1;
+            bool largeBodyDn = largeBody && cl1 < op1;
 
             // Bullish FVG
             bool imbUp = largeBodyUp && (FVGType == FVGOption.FVG ? lo0 > hi2 : lo0 < hi2);
@@ -1110,46 +1082,7 @@ namespace cAlgo.Indicators
                 double top = FVGType == FVGOption.FVG ? lo0 : hi2;
                 double btm = FVGType == FVGOption.FVG ? hi2 : lo0;
 
-                // Pine: consecutive imbalances widen the head zone in place (set_lefttop/rightbottom)
-                // rather than stacking a second box.
-                if (_prevImbUp && _bullFVGs.Count > 0)
-                {
-                    var head = _bullFVGs[0];
-                    head.StartBar = index - 2;
-                    head.EndBar = index + 8;
-                    head.Top = top;
-                    head.Btm = btm;
-                    head.Active = true;
-                    if (!ShowBPR)
-                        SetZoneRects(head);
-                }
-                else
-                {
-                    var fvg = new FVGZone
-                    {
-                        Top = top,
-                        Btm = btm,
-                        StartBar = index - 2,
-                        EndBar = index + 8,
-                        Active = true,
-                        IsBullish = true,
-                        ObjectBaseName = NextName("FVG_Bull")
-                    };
-                    _bullFVGs.Insert(0, fvg);
-
-                    if (!ShowBPR)
-                    {
-                        DrawActiveZone(fvg, BullFVGColor);
-                        DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
-                            fvg.StartBar, fvg.Top, BullFVGColor);
-                    }
-
-                    while (_bullFVGs.Count > VisibleFVGs)
-                    {
-                        RemoveZoneBox(_bullFVGs[_bullFVGs.Count - 1]);
-                        _bullFVGs.RemoveAt(_bullFVGs.Count - 1);
-                    }
-                }
+                AddOrWidenFVG(_bullFVGs, _prevImbUp, top, btm, index, BullFVGColor, "FVG_Bull");
             }
 
             // Bearish FVG
@@ -1159,48 +1092,55 @@ namespace cAlgo.Indicators
                 double top = FVGType == FVGOption.FVG ? lo2 : hi0;
                 double btm = FVGType == FVGOption.FVG ? hi0 : lo2;
 
-                if (_prevImbDn && _bearFVGs.Count > 0)
-                {
-                    var head = _bearFVGs[0];
-                    head.StartBar = index - 2;
-                    head.EndBar = index + 8;
-                    head.Top = top;
-                    head.Btm = btm;
-                    head.Active = true;
-                    if (!ShowBPR)
-                        SetZoneRects(head);
-                }
-                else
-                {
-                    var fvg = new FVGZone
-                    {
-                        Top = top,
-                        Btm = btm,
-                        StartBar = index - 2,
-                        EndBar = index + 8,
-                        Active = true,
-                        IsBullish = false,
-                        ObjectBaseName = NextName("FVG_Bear")
-                    };
-                    _bearFVGs.Insert(0, fvg);
-
-                    if (!ShowBPR)
-                    {
-                        DrawActiveZone(fvg, BearFVGColor);
-                        DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
-                            fvg.StartBar, fvg.Top, BearFVGColor);
-                    }
-
-                    while (_bearFVGs.Count > VisibleFVGs)
-                    {
-                        RemoveZoneBox(_bearFVGs[_bearFVGs.Count - 1]);
-                        _bearFVGs.RemoveAt(_bearFVGs.Count - 1);
-                    }
-                }
+                AddOrWidenFVG(_bearFVGs, _prevImbDn, top, btm, index, BearFVGColor, "FVG_Bear");
             }
 
             _prevImbUp = imbUp;
             _prevImbDn = imbDn;
+        }
+
+        // Pine: consecutive imbalances widen the head zone in place (set_lefttop/rightbottom) rather
+        // than stacking a second box. `prevImb` is whether the previous bar produced an imbalance on
+        // this same side.
+        private void AddOrWidenFVG(List<FVGZone> fvgs, bool prevImb, double top, double btm, int index,
+            Color css, string prefix)
+        {
+            if (prevImb && fvgs.Count > 0)
+            {
+                var head = fvgs[0];
+                head.StartBar = index - 2;
+                head.EndBar = index + ZoneExtend;
+                head.Top = top;
+                head.Btm = btm;
+                head.Active = true;
+                if (!ShowBPR)
+                    SetZoneRects(head);
+                return;
+            }
+
+            var fvg = new FVGZone
+            {
+                Top = top,
+                Btm = btm,
+                StartBar = index - 2,
+                EndBar = index + ZoneExtend,
+                Active = true,
+                ObjectBaseName = NextName(prefix)
+            };
+            fvgs.Insert(0, fvg);
+
+            if (!ShowBPR)
+            {
+                DrawActiveZone(fvg, css);
+                DrawZoneLabel(fvg.ObjectBaseName, FVGType == FVGOption.FVG ? "FVG" : "IFVG",
+                    fvg.StartBar, fvg.Top, css);
+            }
+
+            while (fvgs.Count > VisibleFVGs)
+            {
+                RemoveZoneBox(fvgs[fvgs.Count - 1]);
+                fvgs.RemoveAt(fvgs.Count - 1);
+            }
         }
 
         private void UpdateFVGBreaks(int index)
@@ -1214,50 +1154,36 @@ namespace cAlgo.Indicators
             // instead left zones 11..VisibleFVGs frozen at their creation geometry and permanently
             // Active, since this is the only place a zone is extended or break-checked.
 
-            // Bullish FVG breaks
-            for (int i = 0; i < _bullFVGs.Count; i++)
+            // A bull gap is filled from above (low crossing down through it), a bear gap from below.
+            UpdateFVGSide(_bullFVGs, lo, index, BullFVGBreakColor, true);
+            UpdateFVGSide(_bearFVGs, hi, index, BearFVGBreakColor, false);
+        }
+
+        // `probe` is the bar extreme that can fill this side's gaps: the low for bull zones, the high
+        // for bear zones. Touching the near edge dashes the border; clearing the far edge breaks it.
+        private void UpdateFVGSide(List<FVGZone> fvgs, double probe, int index, Color breakC, bool isBull)
+        {
+            foreach (var fvg in fvgs)
             {
-                var fvg = _bullFVGs[i];
                 if (!fvg.Active) continue;
 
                 // Extend active FVG (update the cached handles in place)
-                fvg.EndBar = index + 8;
+                fvg.EndBar = index + ZoneExtend;
                 SetZoneRects(fvg);
 
-                // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
-                if (!ShowBPR && lo < fvg.Top)
-                    SetZoneBorderStyle(fvg, LineStyle.Lines);
-
-                if (lo < fvg.Btm)
-                {
-                    fvg.Active = false;
-                    fvg.Broken = true;
-                    fvg.EndBar = index;
-                    if (!ShowBPR)
-                        DrawBrokenZone(fvg, BullFVGBreakColor);
-                }
-            }
-
-            // Bearish FVG breaks
-            for (int i = 0; i < _bearFVGs.Count; i++)
-            {
-                var fvg = _bearFVGs[i];
-                if (!fvg.Active) continue;
-
-                fvg.EndBar = index + 8;
-                SetZoneRects(fvg);
+                double nearEdge = isBull ? fvg.Top : fvg.Btm;
+                double farEdge = isBull ? fvg.Btm : fvg.Top;
 
                 // Touched: price entered the gap but hasn't filled it -> dashed border (Pine)
-                if (!ShowBPR && hi > fvg.Btm)
+                if (!ShowBPR && (isBull ? probe < nearEdge : probe > nearEdge))
                     SetZoneBorderStyle(fvg, LineStyle.Lines);
 
-                if (hi > fvg.Top)
+                if (isBull ? probe < farEdge : probe > farEdge)
                 {
                     fvg.Active = false;
-                    fvg.Broken = true;
                     fvg.EndBar = index;
                     if (!ShowBPR)
-                        DrawBrokenZone(fvg, BearFVGBreakColor);
+                        DrawBrokenZone(fvg, breakC);
                 }
             }
         }
@@ -1274,90 +1200,57 @@ namespace cAlgo.Indicators
             var bearFvg = _bearFVGs[0];
             double cl = Bars.ClosePrices[index];
 
-            // Check for overlap: bull bottom < bear top && bear bottom < bull bottom
+            // The two BPR flavours differ only in which FVG contributes which edge; the span is the
+            // union of the two gaps either way.
+            int left = Math.Min(bullFvg.StartBar, bearFvg.StartBar);
+            int right = Math.Max(bullFvg.EndBar, bearFvg.EndBar);
+
+            // Overlap: bull bottom < bear top && bear bottom < bull bottom
             if (bullFvg.Btm < bearFvg.Top && bearFvg.Btm < bullFvg.Btm)
-            {
-                double top = bearFvg.Top;
-                double btm = bullFvg.Btm;
-                int left = Math.Min(bullFvg.StartBar, bearFvg.StartBar);
-                int right = Math.Max(bullFvg.EndBar, bearFvg.EndBar);
-
-                // Pine: same left edge -> extend the head in place if still active, else no-op
-                // (never a duplicate). Otherwise unshift a fresh zone.
-                if (_bullBPRs.Count > 0 && _bullBPRs[0].StartBar == left)
-                {
-                    var head = _bullBPRs[0];
-                    if (head.Active)
-                    {
-                        head.EndBar = right;
-                        SetZoneRects(head);
-                    }
-                }
-                else
-                {
-                    var bpr = new BPRZone
-                    {
-                        Top = top,
-                        Btm = btm,
-                        StartBar = left,
-                        EndBar = right,
-                        Active = true,
-                        Pos = cl > btm ? 1 : cl < top ? -1 : 0,
-                        ObjectBaseName = NextName("BPR_Bull")
-                    };
-                    _bullBPRs.Insert(0, bpr);
-
-                    DrawActiveZone(bpr, BullFVGColor);
-                    DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BullFVGColor);
-
-                    while (_bullBPRs.Count > VisibleFVGs)
-                    {
-                        RemoveZoneBox(_bullBPRs[_bullBPRs.Count - 1]);
-                        _bullBPRs.RemoveAt(_bullBPRs.Count - 1);
-                    }
-                }
-            }
+                AddOrExtendBPR(_bullBPRs, bearFvg.Top, bullFvg.Btm, left, right, cl,
+                    BullFVGColor, "BPR_Bull");
 
             // Inverse overlap
             if (bearFvg.Btm < bullFvg.Top && bullFvg.Btm < bearFvg.Btm)
+                AddOrExtendBPR(_bearBPRs, bullFvg.Top, bearFvg.Btm, left, right, cl,
+                    BearFVGColor, "BPR_Bear");
+        }
+
+        // Pine: same left edge -> extend the head in place if still active, else no-op (never a
+        // duplicate). Otherwise unshift a fresh zone.
+        private void AddOrExtendBPR(List<BPRZone> zones, double top, double btm, int left, int right,
+            double cl, Color css, string prefix)
+        {
+            if (zones.Count > 0 && zones[0].StartBar == left)
             {
-                double top = bullFvg.Top;
-                double btm = bearFvg.Btm;
-                int left = Math.Min(bullFvg.StartBar, bearFvg.StartBar);
-                int right = Math.Max(bullFvg.EndBar, bearFvg.EndBar);
-
-                if (_bearBPRs.Count > 0 && _bearBPRs[0].StartBar == left)
+                var head = zones[0];
+                if (head.Active)
                 {
-                    var head = _bearBPRs[0];
-                    if (head.Active)
-                    {
-                        head.EndBar = right;
-                        SetZoneRects(head);
-                    }
+                    head.EndBar = right;
+                    SetZoneRects(head);
                 }
-                else
-                {
-                    var bpr = new BPRZone
-                    {
-                        Top = top,
-                        Btm = btm,
-                        StartBar = left,
-                        EndBar = right,
-                        Active = true,
-                        Pos = cl > btm ? 1 : cl < top ? -1 : 0,
-                        ObjectBaseName = NextName("BPR_Bear")
-                    };
-                    _bearBPRs.Insert(0, bpr);
+                return;
+            }
 
-                    DrawActiveZone(bpr, BearFVGColor);
-                    DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, BearFVGColor);
+            var bpr = new BPRZone
+            {
+                Top = top,
+                Btm = btm,
+                StartBar = left,
+                EndBar = right,
+                Active = true,
+                Pos = cl > btm ? 1 : cl < top ? -1 : 0,
+                ObjectBaseName = NextName(prefix)
+            };
+            zones.Insert(0, bpr);
 
-                    while (_bearBPRs.Count > VisibleFVGs)
-                    {
-                        RemoveZoneBox(_bearBPRs[_bearBPRs.Count - 1]);
-                        _bearBPRs.RemoveAt(_bearBPRs.Count - 1);
-                    }
-                }
+            DrawActiveZone(bpr, css);
+            DrawZoneLabel(bpr.ObjectBaseName, "BPR", left, top, css);
+
+            while (zones.Count > VisibleFVGs)
+            {
+                RemoveZoneBox(zones[zones.Count - 1]);
+                zones.RemoveAt(zones.Count - 1);
             }
         }
 
@@ -1378,7 +1271,7 @@ namespace cAlgo.Indicators
             {
                 if (!bpr.Active) continue;
 
-                bpr.EndBar = index + 8;
+                bpr.EndBar = index + ZoneExtend;
                 SetZoneRects(bpr);
 
                 // Touched: price has entered the zone from its `pos` side but not cleared it
@@ -1399,9 +1292,16 @@ namespace cAlgo.Indicators
         // LIQUIDITY
         // =====================================================================
 
-        private void DetectBuysideLiquidity(double pivotHigh, double atr, double liqA, int index)
+        // Buyside and sellside detection are the same algorithm read in opposite directions: walk the
+        // zigzag for pivots clustering within +/- (atr/liqA) of this one, and if at least three
+        // coincide, draw a zone on their midpoint. Only the pivot direction, the early-exit side, and
+        // the label's anchor edge differ -- the cluster window itself is symmetric, so it is shared.
+        private void DetectLiquidity(bool isBuyside, double pivot, double atr, double liqA, int index)
         {
             if (double.IsNaN(atr)) return;   // ATR not warmed up yet -> avoid NaN zone geometry
+
+            double margin = atr / liqA;
+            int wantDir = isBuyside ? 1 : -1;
 
             int count = 0;
             int startBar = 0;
@@ -1411,209 +1311,123 @@ namespace cAlgo.Indicators
             double clusterMax = double.MinValue;
             double clusterMin = double.MaxValue;
 
-            int sz = Math.Min(_zzPoints.Count, ZzHistory);
-            for (int i = 0; i < sz; i++)
+            // AddZZPoint already caps the list at ZzHistory.
+            for (int i = 0; i < _zzPoints.Count; i++)
             {
-                if (_zzPoints[i].Direction == 1)
-                {
-                    if (_zzPoints[i].Price > pivotHigh + (atr / liqA))
-                        break;
+                if (_zzPoints[i].Direction != wantDir) continue;
 
-                    if (_zzPoints[i].Price > pivotHigh - (atr / liqA) &&
-                        _zzPoints[i].Price < pivotHigh + (atr / liqA))
-                    {
-                        count++;
-                        startBar = _zzPoints[i].BarIndex;
-                        startPrice = _zzPoints[i].Price;
-                        if (_zzPoints[i].Price > clusterMax) clusterMax = _zzPoints[i].Price;
-                        if (_zzPoints[i].Price < clusterMin) clusterMin = _zzPoints[i].Price;
-                    }
+                double p = _zzPoints[i].Price;
+
+                // Past the cluster on the far side -- the zigzag is ordered, so nothing further back
+                // can qualify.
+                if (isBuyside ? p > pivot + margin : p < pivot - margin)
+                    break;
+
+                if (p > pivot - margin && p < pivot + margin)
+                {
+                    count++;
+                    startBar = _zzPoints[i].BarIndex;
+                    startPrice = p;
+                    if (p > clusterMax) clusterMax = p;
+                    if (p < clusterMin) clusterMin = p;
                 }
             }
 
-            if (count > 2)
+            if (count <= 2) return;
+
+            double avg = (clusterMax + clusterMin) / 2.0;
+            double top = avg + margin;
+            double btm = avg - margin;
+
+            var zones = isBuyside ? _buysideLiq : _sellsideLiq;
+            Color css = isBuyside ? BuysideLiqColor : SellsideLiqColor;
+            string tag = isBuyside ? "BSL" : "SSL";
+            var valign = isBuyside ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+
+            // Pine: if the head zone shares this cluster's left edge, update it in place
+            // rather than stacking a duplicate zone every time the cluster grows.
+            if (zones.Count > 0 && !zones[0].Broken && zones[0].StartBar == startBar)
             {
-                double avg = (clusterMax + clusterMin) / 2.0;
-                double top = avg + (atr / liqA);
-                double btm = avg - (atr / liqA);
-
-                // Pine: if the head zone shares this cluster's left edge, update it in place
-                // rather than stacking a duplicate zone every time the cluster grows.
-                if (_buysideLiq.Count > 0 && !_buysideLiq[0].Broken && _buysideLiq[0].StartBar == startBar)
-                {
-                    var head = _buysideLiq[0];
-                    head.Top = top;
-                    head.Btm = btm;
-                    if (!head.BrokenBtm)
-                        SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
-                    StyledText(head.ObjectBaseName + "_txt", "BSL", head.StartBar + 2, top, BuysideLiqColor,
-                        VerticalAlignment.Top);
-                    return;
-                }
-
-                var liq = new LiqZone
-                {
-                    Top = top,
-                    Btm = btm,
-                    LinePrice = startPrice,
-                    StartBar = startBar,
-                    IsBuyside = true,
-                    ObjectBaseName = NextName("BSL")
-                };
-                _buysideLiq.Insert(0, liq);
-
-                // No box at creation: it would be fully transparent and, unlike the line, was never
-                // extended (Pine extends both). UpdateLiquidityBreaks draws "_bx" for real -- with
-                // the correct right edge -- the moment the zone is swept, so nothing is lost.
-                liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
-                    BuysideLiqColor, 1, LineStyle.Solid);
-                StyledText(liq.ObjectBaseName + "_txt", "BSL", startBar + 2, liq.Top, BuysideLiqColor,
-                    VerticalAlignment.Top);
-
-                while (_buysideLiq.Count > VisibleLiq)
-                {
-                    var old = _buysideLiq[_buysideLiq.Count - 1];
-                    RemoveLiqObjects(old);
-                    _buysideLiq.RemoveAt(_buysideLiq.Count - 1);
-                }
-            }
-        }
-
-        private void DetectSellsideLiquidity(double pivotLow, double atr, double liqA, int index)
-        {
-            if (double.IsNaN(atr)) return;   // ATR not warmed up yet -> avoid NaN zone geometry
-
-            int count = 0;
-            int startBar = 0;
-            double startPrice = 0;
-            double clusterMax = double.MinValue;
-            double clusterMin = double.MaxValue;
-
-            int sz = Math.Min(_zzPoints.Count, ZzHistory);
-            for (int i = 0; i < sz; i++)
-            {
-                if (_zzPoints[i].Direction == -1)
-                {
-                    if (_zzPoints[i].Price < pivotLow - (atr / liqA))
-                        break;
-
-                    if (_zzPoints[i].Price > pivotLow - (atr / liqA) &&
-                        _zzPoints[i].Price < pivotLow + (atr / liqA))
-                    {
-                        count++;
-                        startBar = _zzPoints[i].BarIndex;
-                        startPrice = _zzPoints[i].Price;
-                        if (_zzPoints[i].Price > clusterMax) clusterMax = _zzPoints[i].Price;
-                        if (_zzPoints[i].Price < clusterMin) clusterMin = _zzPoints[i].Price;
-                    }
-                }
+                var head = zones[0];
+                head.Top = top;
+                head.Btm = btm;
+                // Stop extending once the first edge is swept -- the edge price reaches first is the
+                // bottom for buyside, the top for sellside (see UpdateLiquidityBreaks).
+                bool firstEdgeSwept = isBuyside ? head.BrokenBtm : head.BrokenTop;
+                if (!firstEdgeSwept)
+                    SetLine(head.Line, head.StartBar, head.LinePrice, index + LiqExtend, head.LinePrice);
+                StyledText(head.ObjectBaseName + "_txt", tag, head.StartBar + 2,
+                    isBuyside ? top : btm, css, valign);
+                return;
             }
 
-            if (count > 2)
+            var liq = new LiqZone
             {
-                double avg = (clusterMax + clusterMin) / 2.0;
-                double top = avg + (atr / liqA);
-                double btm = avg - (atr / liqA);
+                Top = top,
+                Btm = btm,
+                LinePrice = startPrice,
+                StartBar = startBar,
+                ObjectBaseName = NextName(tag)
+            };
+            zones.Insert(0, liq);
 
-                // Pine: if the head zone shares this cluster's left edge, update it in place
-                // rather than stacking a duplicate zone every time the cluster grows.
-                if (_sellsideLiq.Count > 0 && !_sellsideLiq[0].Broken && _sellsideLiq[0].StartBar == startBar)
-                {
-                    var head = _sellsideLiq[0];
-                    head.Top = top;
-                    head.Btm = btm;
-                    if (!head.BrokenTop)
-                        SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
-                    StyledText(head.ObjectBaseName + "_txt", "SSL", head.StartBar + 2, btm, SellsideLiqColor,
-                        VerticalAlignment.Bottom);
-                    return;
-                }
+            // No box at creation: it would be fully transparent and, unlike the line, was never
+            // extended (Pine extends both). UpdateLiquidityBreaks draws "_bx" for real -- with
+            // the correct right edge -- the moment the zone is swept, so nothing is lost.
+            liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + LiqExtend, startPrice,
+                css, 1, LineStyle.Solid);
+            StyledText(liq.ObjectBaseName + "_txt", tag, startBar + 2,
+                isBuyside ? liq.Top : liq.Btm, css, valign);
 
-                var liq = new LiqZone
-                {
-                    Top = top,
-                    Btm = btm,
-                    LinePrice = startPrice,
-                    StartBar = startBar,
-                    IsBuyside = false,
-                    ObjectBaseName = NextName("SSL")
-                };
-                _sellsideLiq.Insert(0, liq);
-
-                // See the buyside note: no transparent box at creation.
-                liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
-                    SellsideLiqColor, 1, LineStyle.Solid);
-                StyledText(liq.ObjectBaseName + "_txt", "SSL", startBar + 2, liq.Btm, SellsideLiqColor,
-                    VerticalAlignment.Bottom);
-
-                while (_sellsideLiq.Count > VisibleLiq)
-                {
-                    var old = _sellsideLiq[_sellsideLiq.Count - 1];
-                    RemoveLiqObjects(old);
-                    _sellsideLiq.RemoveAt(_sellsideLiq.Count - 1);
-                }
+            while (zones.Count > VisibleLiq)
+            {
+                var old = zones[zones.Count - 1];
+                RemoveLiqObjects(old);
+                zones.RemoveAt(zones.Count - 1);
             }
         }
 
+        // Pine fills the box on the FIRST edge swept, removes the line, and keeps extending until
+        // the SECOND edge fully breaks the zone. Buyside is swept upward (bottom edge first, top
+        // second); sellside downward (top first, bottom second).
         private void UpdateLiquidityBreaks(int index)
         {
             double cl = Bars.ClosePrices[index];
+            UpdateLiquiditySide(_buysideLiq, true, cl, index, BuysideLiqColor);
+            UpdateLiquiditySide(_sellsideLiq, false, cl, index, SellsideLiqColor);
+        }
 
-            // Buyside breaks — Pine fills the box on the FIRST edge swept (brokenBtm), removes the
-            // line, and keeps extending until the second edge (brokenTop) fully breaks it.
-            foreach (var liq in _buysideLiq)
+        private void UpdateLiquiditySide(List<LiqZone> zones, bool isBuyside, double cl, int index, Color css)
+        {
+            foreach (var liq in zones)
             {
                 if (liq.Broken) continue;
 
-                if (!liq.BrokenTop && cl > liq.Top) liq.BrokenTop = true;
-                if (!liq.BrokenBtm && cl > liq.Btm) liq.BrokenBtm = true;
+                // Buyside sweeps upward, sellside downward.
+                if (!liq.BrokenTop && (isBuyside ? cl > liq.Top : cl < liq.Top)) liq.BrokenTop = true;
+                if (!liq.BrokenBtm && (isBuyside ? cl > liq.Btm : cl < liq.Btm)) liq.BrokenBtm = true;
 
-                if (liq.BrokenBtm)
-                {
-                    if (liq.Line != null)   // remove the line once, then stop touching it
-                    {
-                        Chart.RemoveObject(liq.ObjectBaseName + "_ln");
-                        liq.Line = null;
-                    }
-                    int right = liq.BrokenTop ? index : index + 3;
-                    var rect = Chart.DrawRectangle(liq.ObjectBaseName + "_bx", liq.StartBar, liq.Top, right, liq.Btm,
-                        Color.FromArgb(25, BuysideLiqColor.R, BuysideLiqColor.G, BuysideLiqColor.B));
-                    rect.IsFilled = true;
-                    if (liq.BrokenTop)
-                        liq.Broken = true;
-                }
-                else
-                {
-                    SetLine(liq.Line, liq.StartBar, liq.LinePrice, index + 3, liq.LinePrice);
-                }
-            }
+                bool firstEdge = isBuyside ? liq.BrokenBtm : liq.BrokenTop;
+                bool secondEdge = isBuyside ? liq.BrokenTop : liq.BrokenBtm;
 
-            // Sellside breaks — mirror: fill on brokenTop, fully broken on brokenBtm.
-            foreach (var liq in _sellsideLiq)
-            {
-                if (liq.Broken) continue;
-
-                if (!liq.BrokenTop && cl < liq.Top) liq.BrokenTop = true;
-                if (!liq.BrokenBtm && cl < liq.Btm) liq.BrokenBtm = true;
-
-                if (liq.BrokenTop)
+                if (!firstEdge)
                 {
-                    if (liq.Line != null)
-                    {
-                        Chart.RemoveObject(liq.ObjectBaseName + "_ln");
-                        liq.Line = null;
-                    }
-                    int right = liq.BrokenBtm ? index : index + 3;
-                    var rect = Chart.DrawRectangle(liq.ObjectBaseName + "_bx", liq.StartBar, liq.Top, right, liq.Btm,
-                        Color.FromArgb(25, SellsideLiqColor.R, SellsideLiqColor.G, SellsideLiqColor.B));
-                    rect.IsFilled = true;
-                    if (liq.BrokenBtm)
-                        liq.Broken = true;
+                    SetLine(liq.Line, liq.StartBar, liq.LinePrice, index + LiqExtend, liq.LinePrice);
+                    continue;
                 }
-                else
+
+                if (liq.Line != null)   // remove the line once, then stop touching it
                 {
-                    SetLine(liq.Line, liq.StartBar, liq.LinePrice, index + 3, liq.LinePrice);
+                    Chart.RemoveObject(liq.ObjectBaseName + "_ln");
+                    liq.Line = null;
                 }
+
+                var rect = Chart.DrawRectangle(liq.ObjectBaseName + "_bx", liq.StartBar, liq.Top,
+                    secondEdge ? index : index + LiqExtend, liq.Btm,
+                    Color.FromArgb(BrokenLiqFillAlpha, css.R, css.G, css.B));
+                rect.IsFilled = true;
+                if (secondEdge)
+                    liq.Broken = true;
             }
         }
 
@@ -1643,43 +1457,33 @@ namespace cAlgo.Indicators
             // Bearish VI
             bool viBear = op < cl1 && lo1 < hi && cl < cl1 && op < op1 && lo1 > mx;
 
+            // Both sides draw the same two lines; only which extreme of each bar they take differs.
+            // l1 sits on the previous bar, l2 on the current one (Pine n-1 / n).
             if (viBull)
-            {
-                var vi = new VIZone
-                {
-                    Line1Price = mx1,
-                    Line2Price = mn,
-                    StartBar = index - 1,
-                    IsBullish = true,
-                    ObjectBaseName = NextName("VI_Bull")
-                };
-                _viZones.Insert(0, vi);
-
-                Chart.DrawTrendLine(vi.ObjectBaseName + "_l1", index - 1, mx1, index + 3, mx1, VIColor, 1, LineStyle.Solid);
-                Chart.DrawTrendLine(vi.ObjectBaseName + "_l2", index, mn, index + 3, mn, VIColor, 1, LineStyle.Solid);
-                StyledText(vi.ObjectBaseName + "_txt", "VI", index + 3, (mx1 + mn) / 2.0, VIColor);
-
-                TrimVIZones();
-            }
+                AddVIZone("VI_Bull", mx1, mn, index);
 
             if (viBear)
+                AddVIZone("VI_Bear", mn1, mx, index);
+        }
+
+        private void AddVIZone(string prefix, double prevPrice, double currPrice, int index)
+        {
+            var vi = new VIZone
             {
-                var vi = new VIZone
-                {
-                    Line1Price = mn1,
-                    Line2Price = mx,
-                    StartBar = index - 1,
-                    IsBullish = false,
-                    ObjectBaseName = NextName("VI_Bear")
-                };
-                _viZones.Insert(0, vi);
+                Line1Price = prevPrice,
+                Line2Price = currPrice,
+                StartBar = index - 1,
+                ObjectBaseName = NextName(prefix)
+            };
+            _viZones.Insert(0, vi);
 
-                Chart.DrawTrendLine(vi.ObjectBaseName + "_l1", index - 1, mn1, index + 3, mn1, VIColor, 1, LineStyle.Solid);
-                Chart.DrawTrendLine(vi.ObjectBaseName + "_l2", index, mx, index + 3, mx, VIColor, 1, LineStyle.Solid);
-                StyledText(vi.ObjectBaseName + "_txt", "VI", index + 3, (mn1 + mx) / 2.0, VIColor);
+            Chart.DrawTrendLine(vi.ObjectBaseName + "_l1", index - 1, prevPrice, index + LiqExtend, prevPrice,
+                VIColor, 1, LineStyle.Solid);
+            Chart.DrawTrendLine(vi.ObjectBaseName + "_l2", index, currPrice, index + LiqExtend, currPrice,
+                VIColor, 1, LineStyle.Solid);
+            StyledText(vi.ObjectBaseName + "_txt", "VI", index + LiqExtend, (prevPrice + currPrice) / 2.0, VIColor);
 
-                TrimVIZones();
-            }
+            TrimVIZones();
         }
 
         private void TrimVIZones()
@@ -1750,15 +1554,14 @@ namespace cAlgo.Indicators
                             Top = top, Btm = btm, Mid = mid,
                             StartBar = _friBar,
                             GapEndBar = index,      // Pine monOi
-                            IsNWOG = true,
                             ObjectBaseName = NextName("NWOG")
                         };
                         _nwogZones.Insert(0, gap);
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", _friBar, top, index, btm,
-                            Color.FromArgb(128, NwogBoxColor.R, NwogBoxColor.G, NwogBoxColor.B));
+                            Color.FromArgb(NwogBoxAlpha, NwogBoxColor.R, NwogBoxColor.G, NwogBoxColor.B));
                         gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index, mid, index, mid,
-                            Color.FromArgb(184, NwogLineColor.R, NwogLineColor.G, NwogLineColor.B), 1, LineStyle.Dots);
+                            Color.FromArgb(NwogLineAlpha, NwogLineColor.R, NwogLineColor.G, NwogLineColor.B), 1, LineStyle.Dots);
 
                         while (_nwogZones.Count > MaxNWOG)
                         {
@@ -1784,15 +1587,14 @@ namespace cAlgo.Indicators
                             Top = top, Btm = btm, Mid = mid,
                             StartBar = index - 1,
                             GapEndBar = index,      // Pine cuDOi
-                            IsNWOG = false,
                             ObjectBaseName = NextName("NDOG")
                         };
                         _ndogZones.Insert(0, gap);
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", index - 1, top, index, btm,
-                            Color.FromArgb(89, NdogBoxColor.R, NdogBoxColor.G, NdogBoxColor.B));
+                            Color.FromArgb(NdogBoxAlpha, NdogBoxColor.R, NdogBoxColor.G, NdogBoxColor.B));
                         gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index, mid, index, mid,
-                            Color.FromArgb(204, NdogLineColor.R, NdogLineColor.G, NdogLineColor.B), 1, LineStyle.Dots);
+                            Color.FromArgb(NdogLineAlpha, NdogLineColor.R, NdogLineColor.G, NdogLineColor.B), 1, LineStyle.Dots);
 
                         while (_ndogZones.Count > MaxNDOG)
                         {
@@ -1805,7 +1607,6 @@ namespace cAlgo.Indicators
                 }
             }
 
-            _prevDayOfWeek = dow;
         }
 
         // =====================================================================
@@ -1822,13 +1623,13 @@ namespace cAlgo.Indicators
 
             // Full-height bands (emulates Pine bgcolor); alpha 18 ≈ Pine's 93% transparency.
             UpdateKzBand(_kzNY, ShowNY && InSessionTz(utcBar, _tzNewYork, 7, 0, 9, 0),
-                index, Color.FromArgb(18, NYColor.R, NYColor.G, NYColor.B));
+                index, Color.FromArgb(KzBandAlpha, NYColor.R, NYColor.G, NYColor.B));
             UpdateKzBand(_kzLO, ShowLDNO && InSessionTz(utcBar, _tzLondon, 7, 0, 10, 0),
-                index, Color.FromArgb(18, LondonOpenColor.R, LondonOpenColor.G, LondonOpenColor.B));
+                index, Color.FromArgb(KzBandAlpha, LondonOpenColor.R, LondonOpenColor.G, LondonOpenColor.B));
             UpdateKzBand(_kzLC, ShowLDNC && InSessionTz(utcBar, _tzLondon, 15, 0, 17, 0),
-                index, Color.FromArgb(18, LondonCloseColor.R, LondonCloseColor.G, LondonCloseColor.B));
+                index, Color.FromArgb(KzBandAlpha, LondonCloseColor.R, LondonCloseColor.G, LondonCloseColor.B));
             UpdateKzBand(_kzAS, ShowAsian && InSessionTz(utcBar, _tzTokyo, 10, 0, 14, 0),
-                index, Color.FromArgb(18, AsianColor.R, AsianColor.G, AsianColor.B));
+                index, Color.FromArgb(KzBandAlpha, AsianColor.R, AsianColor.G, AsianColor.B));
         }
 
         private void UpdateKzBand(KzBand band, bool inSession, int index, Color css)
@@ -1894,14 +1695,8 @@ namespace cAlgo.Indicators
             double op = Bars.OpenPrices[index];
             double hi = Bars.HighPrices[index];
             double lo = Bars.LowPrices[index];
-            double body = Math.Abs(cl - op);
-            double mx = Math.Max(cl, op);
-            double mn = Math.Min(cl, op);
-            double meanBody = MeanBody(index, MSLength);
 
-            bool largeBody = body > meanBody
-                && (hi - mx < body * BodyPercent)
-                && (mn - lo < body * BodyPercent);
+            bool largeBody = IsLargeBody(index);
 
             if (largeBody && cl > op)
             {
@@ -2018,7 +1813,7 @@ namespace cAlgo.Indicators
             // coordinates into Chart.DrawTrendLine. Zone geometry can be degenerate when the two
             // anchors share a price, so bail rather than draw garbage.
             if (double.IsNaN(df) || df == 0) { ClearFibObjects(); return; }
-            int plus = FibExtend ? Math.Max(50, last - rt + 50) : 50;
+            int plus = FibExtend ? Math.Max(FibProject, last - rt + FibProject) : FibProject;
 
             // Same stable name set every time, so repopulate the registry rather than growing it.
             _fibObjects.Clear();
@@ -2168,6 +1963,24 @@ namespace cAlgo.Indicators
             return count == period ? sum / count : double.NaN;
         }
 
+        // Pine's L_body: a candle whose body is above the running mean and whose wicks are each
+        // shorter than BodyPercent of that body -- i.e. a decisive, near-marubozu bar. Shared by
+        // displacement (evaluated on the current bar) and FVG detection (on the middle bar of the
+        // three-bar pattern), which is why it takes the bar rather than closing over one.
+        private bool IsLargeBody(int bar)
+        {
+            double cl = Bars.ClosePrices[bar];
+            double op = Bars.OpenPrices[bar];
+            double body = Math.Abs(cl - op);
+            double mx = Math.Max(cl, op);
+            double mn = Math.Min(cl, op);
+
+            // MeanBody is NaN until its window fills, which makes this false -- Pine's na semantics.
+            return body > MeanBody(bar, MSLength)
+                && (Bars.HighPrices[bar] - mx < body * BodyPercent)
+                && (mn - Bars.LowPrices[bar] < body * BodyPercent);
+        }
+
         private bool IsInSession(DateTime time, int startHour, int startMin, int endHour, int endMin)
         {
             int barMinutes = time.Hour * 60 + time.Minute;
@@ -2213,15 +2026,20 @@ namespace cAlgo.Indicators
         // the border because paint order is creation order (cTrader has no z-index).
         private void DrawZoneBox(ZoneBox z, Color c, int fillAlpha, int borderAlpha, LineStyle borderStyle)
         {
-            z.Fill = Chart.DrawRectangle(z.ObjectBaseName, z.StartBar, z.Top, z.EndBar, z.Btm,
-                Color.FromArgb(fillAlpha, c.R, c.G, c.B));
-            z.Fill.IsFilled = true;
-            z.Fill.Color = Color.FromArgb(fillAlpha, c.R, c.G, c.B);
+            Color fill = Color.FromArgb(fillAlpha, c.R, c.G, c.B);
+            Color border = Color.FromArgb(borderAlpha, c.R, c.G, c.B);
 
-            z.Border = Chart.DrawRectangle(z.ObjectBaseName + "_bd", z.StartBar, z.Top, z.EndBar, z.Btm,
-                Color.FromArgb(borderAlpha, c.R, c.G, c.B));
+            // The explicit .Color assignments are deliberate, not redundant: this method doubles as
+            // the restyle path (active -> touched -> broken), and a draw-by-name onto an existing
+            // object is not guaranteed to re-apply the colour argument. Only the duplicated
+            // FromArgb allocations were removed.
+            z.Fill = Chart.DrawRectangle(z.ObjectBaseName, z.StartBar, z.Top, z.EndBar, z.Btm, fill);
+            z.Fill.IsFilled = true;
+            z.Fill.Color = fill;
+
+            z.Border = Chart.DrawRectangle(z.ObjectBaseName + "_bd", z.StartBar, z.Top, z.EndBar, z.Btm, border);
             z.Border.IsFilled = false;
-            z.Border.Color = Color.FromArgb(borderAlpha, c.R, c.G, c.B);
+            z.Border.Color = border;
             z.Border.LineStyle = borderStyle;
         }
 
@@ -2256,7 +2074,7 @@ namespace cAlgo.Indicators
         private void DrawZoneLabel(string baseName, string text, int bar, double y, Color c)
         {
             if (ShowZoneLabels)
-                StyledText(baseName + "_zt", text, bar, y, Color.FromArgb(200, c.R, c.G, c.B),
+                StyledText(baseName + "_zt", text, bar, y, Color.FromArgb(ZoneLabelAlpha, c.R, c.G, c.B),
                     VerticalAlignment.Top, HorizontalAlignment.Left);
         }
 
