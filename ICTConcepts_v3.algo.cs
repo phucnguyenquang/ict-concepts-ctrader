@@ -110,7 +110,10 @@ namespace cAlgo.Indicators
         public FVGOption FVGType { get; set; }
         public enum FVGOption { FVG, IFVG }
 
-        [Parameter("Show BPR (replaces FVGs)", DefaultValue = false, Group = "Fair Value Gaps")]
+        // BPR is derived from the FVG lists, so "Show FVGs" must stay on for this to do anything --
+        // it swaps the FVG boxes for BPR boxes rather than working standalone. Same coupling as
+        // Pine, where the whole imbalance block sits behind shwFVG.
+        [Parameter("Show BPR instead of FVGs (needs Show FVGs)", DefaultValue = false, Group = "Fair Value Gaps")]
         public bool ShowBPR { get; set; }
 
         [Parameter("Visible FVGs (per side)", DefaultValue = 2, MinValue = 1, MaxValue = 20, Group = "Fair Value Gaps")]
@@ -339,8 +342,14 @@ namespace cAlgo.Indicators
             public double Top;
             public double Btm;
             public double Mid;
-            public int StartBar;
-            public int EndBar;
+            public int StartBar;   // gap left edge:  Pine friCi (NWOG) / prDCi (NDOG)
+            // Gap right edge: Pine monOi (NWOG) / cuDOi (NDOG), i.e. the bar the new session opens
+            // on. Two roles, both Pine's: it is where the dotted mid-line STARTS (the line only ever
+            // extends right from there), and it is the box's logical right edge -- Pine never calls
+            // set_right on these boxes, so get_right() stays at creation value, which is what the
+            // Fibonacci anchor reads. The Box handle is stretched to the live bar purely to emulate
+            // extend.right, which cTrader lacks; that visual span is not the logical edge.
+            public int GapEndBar;
             public string ObjectBaseName;
             public bool IsNWOG;
             public ChartRectangle Box;  // cached handles -> extend right edge each bar (Pine extend.right)
@@ -833,7 +842,11 @@ namespace cAlgo.Indicators
                 {
                     double iMin = UseBody ? Math.Min(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.LowPrices[index - i];
                     double iMax = UseBody ? Math.Max(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.HighPrices[index - i];
-                    if (iMin < minima)
+                    // Pine: `minima := math.min(min[i], minima)` then `maxima := minima == min[i] ? ...`
+                    // -- the equality still holds on a tie, so Pine takes the OLDER bar. i counts
+                    // backwards, so <= reproduces that; strict < kept the newer bar and picked a
+                    // different OB anchor and Top whenever two bars shared an extreme.
+                    if (iMin <= minima)
                     {
                         minima = iMin;
                         maxima = iMax;
@@ -891,7 +904,9 @@ namespace cAlgo.Indicators
                 {
                     double iMax = UseBody ? Math.Max(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.HighPrices[index - i];
                     double iMin = UseBody ? Math.Min(Bars.ClosePrices[index - i], Bars.OpenPrices[index - i]) : Bars.LowPrices[index - i];
-                    if (iMax > maxima)
+                    // Mirror of the bullish scan: Pine's `maxima == max[i]` holds on a tie, so the
+                    // older bar wins. See the comment there.
+                    if (iMax >= maxima)
                     {
                         maxima = iMax;
                         minima = iMin;
@@ -1385,8 +1400,6 @@ namespace cAlgo.Indicators
                     var head = _buysideLiq[0];
                     head.Top = top;
                     head.Btm = btm;
-                    Chart.DrawRectangle(head.ObjectBaseName + "_bx", head.StartBar, top, index + 3, btm,
-                        Color.FromArgb(0, 0, 0, 0));
                     if (!head.BrokenBtm)
                         SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
                     StyledText(head.ObjectBaseName + "_txt", "BSL", head.StartBar + 2, top, BuysideLiqColor,
@@ -1405,8 +1418,9 @@ namespace cAlgo.Indicators
                 };
                 _buysideLiq.Insert(0, liq);
 
-                Chart.DrawRectangle(liq.ObjectBaseName + "_bx", startBar, liq.Top, index + 3, liq.Btm,
-                    Color.FromArgb(0, 0, 0, 0));
+                // No box at creation: it would be fully transparent and, unlike the line, was never
+                // extended (Pine extends both). UpdateLiquidityBreaks draws "_bx" for real -- with
+                // the correct right edge -- the moment the zone is swept, so nothing is lost.
                 liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
                     BuysideLiqColor, 1, LineStyle.Solid);
                 StyledText(liq.ObjectBaseName + "_txt", "BSL", startBar + 2, liq.Top, BuysideLiqColor,
@@ -1464,8 +1478,6 @@ namespace cAlgo.Indicators
                     var head = _sellsideLiq[0];
                     head.Top = top;
                     head.Btm = btm;
-                    Chart.DrawRectangle(head.ObjectBaseName + "_bx", head.StartBar, top, index + 3, btm,
-                        Color.FromArgb(0, 0, 0, 0));
                     if (!head.BrokenTop)
                         SetLine(head.Line, head.StartBar, head.LinePrice, index + 3, head.LinePrice);
                     StyledText(head.ObjectBaseName + "_txt", "SSL", head.StartBar + 2, btm, SellsideLiqColor,
@@ -1484,8 +1496,7 @@ namespace cAlgo.Indicators
                 };
                 _sellsideLiq.Insert(0, liq);
 
-                Chart.DrawRectangle(liq.ObjectBaseName + "_bx", startBar, liq.Top, index + 3, liq.Btm,
-                    Color.FromArgb(0, 0, 0, 0));
+                // See the buyside note: no transparent box at creation.
                 liq.Line = Chart.DrawTrendLine(liq.ObjectBaseName + "_ln", startBar, startPrice, index + 3, startPrice,
                     SellsideLiqColor, 1, LineStyle.Solid);
                 StyledText(liq.ObjectBaseName + "_txt", "SSL", startBar + 2, liq.Btm, SellsideLiqColor,
@@ -1651,16 +1662,19 @@ namespace cAlgo.Indicators
             DayOfWeek dow = barTime.DayOfWeek;
 
             // Pine draws NWOG/NDOG boxes and mid-lines with extend.right; keep every existing zone
-            // running to the current bar instead of a 1-2 bar sliver.
+            // running to the current bar instead of a 1-2 bar sliver. Note the box and the mid-line
+            // start at DIFFERENT bars in Pine: the box spans the gap (friCi->monOi, prDCi->cuDOi)
+            // while the line begins at the gap's right edge (monOi/cuDOi) and only extends right.
+            // Starting the line at StartBar drew it back across the weekend/overnight gap.
             foreach (var g in _nwogZones)
             {
                 SetRect(g.Box, g.StartBar, g.Top, index, g.Btm);
-                SetLine(g.Line, g.StartBar, g.Mid, index, g.Mid);
+                SetLine(g.Line, g.GapEndBar, g.Mid, index, g.Mid);
             }
             foreach (var g in _ndogZones)
             {
                 SetRect(g.Box, g.StartBar, g.Top, index, g.Btm);
-                SetLine(g.Line, g.StartBar, g.Mid, index, g.Mid);
+                SetLine(g.Line, g.GapEndBar, g.Mid, index, g.Mid);
             }
 
             // Track Friday close
@@ -1691,7 +1705,7 @@ namespace cAlgo.Indicators
                         {
                             Top = top, Btm = btm, Mid = mid,
                             StartBar = _friBar,
-                            EndBar = index,
+                            GapEndBar = index,      // Pine monOi
                             IsNWOG = true,
                             ObjectBaseName = NextName("NWOG")
                         };
@@ -1699,7 +1713,7 @@ namespace cAlgo.Indicators
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", _friBar, top, index, btm,
                             Color.FromArgb(128, NwogBoxColor.R, NwogBoxColor.G, NwogBoxColor.B));
-                        gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", _friBar, mid, index, mid,
+                        gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index, mid, index, mid,
                             Color.FromArgb(184, NwogLineColor.R, NwogLineColor.G, NwogLineColor.B), 1, LineStyle.Dots);
 
                         while (_nwogZones.Count > MaxNWOG)
@@ -1725,7 +1739,7 @@ namespace cAlgo.Indicators
                         {
                             Top = top, Btm = btm, Mid = mid,
                             StartBar = index - 1,
-                            EndBar = index,
+                            GapEndBar = index,      // Pine cuDOi
                             IsNWOG = false,
                             ObjectBaseName = NextName("NDOG")
                         };
@@ -1733,7 +1747,7 @@ namespace cAlgo.Indicators
 
                         gap.Box = Chart.DrawRectangle(gap.ObjectBaseName + "_bx", index - 1, top, index, btm,
                             Color.FromArgb(89, NdogBoxColor.R, NdogBoxColor.G, NdogBoxColor.B));
-                        gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index - 1, mid, index, mid,
+                        gap.Line = Chart.DrawTrendLine(gap.ObjectBaseName + "_ln", index, mid, index, mid,
                             Color.FromArgb(204, NdogLineColor.R, NdogLineColor.G, NdogLineColor.B), 1, LineStyle.Dots);
 
                         while (_ndogZones.Count > MaxNDOG)
@@ -1899,7 +1913,7 @@ namespace cAlgo.Indicators
                     if (_nwogZones.Count > 1)
                     {
                         var p = _nwogZones[0]; var q = _nwogZones[1];
-                        BoxPairFib(p.StartBar, p.EndBar, p.Top, p.Btm, q.StartBar, q.EndBar, q.Top, q.Btm,
+                        BoxPairFib(p.StartBar, p.GapEndBar, p.Top, p.Btm, q.StartBar, q.GapEndBar, q.Top, q.Btm,
                             out x1, out y1, out x2, out y2);
                         ok = true;
                     }
@@ -1938,8 +1952,10 @@ namespace cAlgo.Indicators
                         double bLo = Math.Min(b.Line1Price, b.Line2Price);
                         double bHi = Math.Max(b.Line1Price, b.Line2Price);
                         bool aBt = bLo > aLo;
-                        x1 = a.StartBar;
-                        x2 = b.StartBar;
+                        // Pine anchors at math.max over BOTH of the zone's line x1's; its l1 sits at
+                        // n-1 and l2 at n, so the anchor is n. StartBar holds l1's bar (n-1), hence +1.
+                        x1 = a.StartBar + 1;
+                        x2 = b.StartBar + 1;
                         y1 = aBt ? aLo : aHi;
                         y2 = aBt ? bHi : bLo;
                         ok = true;
