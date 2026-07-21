@@ -247,6 +247,11 @@ namespace cAlgo.Indicators
 
         [Parameter("Present Window (bars)", DefaultValue = 500, MinValue = 50, MaxValue = 5000, Group = "Advanced")]
         public int PresentWindow { get; set; }
+
+        // Caps the "event marker" object families that Pine gets for free (bgcolor / plotshape have
+        // no object cost there, but every one is a real ChartObject here). Oldest are shed first.
+        [Parameter("Max Event Markers", DefaultValue = 40, MinValue = 5, MaxValue = 500, Group = "Advanced")]
+        public int MaxEventMarkers { get; set; }
         #endregion
 
         // =====================================================================
@@ -409,6 +414,13 @@ namespace cAlgo.Indicators
         private TimeZoneInfo _tzTokyo;
         private bool _tzResolved;
 
+        // Bounded object-name registries for the marker families that have no other lifecycle:
+        // killzone bands, displacement triangles, and OB polarity-change triangles are all
+        // "fire and forget" draws with no owning zone object to hang a handle off.
+        private readonly List<string> _kzObjects = new List<string>();
+        private readonly List<string> _dispObjects = new List<string>();
+        private readonly List<string> _obIconObjects = new List<string>();
+
         // Killzone bands (full-height, merged across consecutive in-session bars)
         private readonly KzBand _kzNY = new KzBand();
         private readonly KzBand _kzLO = new KzBand();
@@ -417,6 +429,10 @@ namespace cAlgo.Indicators
         // Full-pane vertical extent for killzone shading (cTrader has no bgcolor; AutoRescale=false)
         private const double KzTop = 1e9;
         private const double KzBtm = -1e9;
+        // Pine caps its BOS arrays at 200 per side.
+        private const int MsObjectCap = 400;
+        // How many OBs to keep per side relative to the visible count (see TrimOBs).
+        private const int ObRetentionFactor = 4;
 
         // Tracking
         private double _friClose;
@@ -464,6 +480,9 @@ namespace cAlgo.Indicators
             _tzResolved = false;
             _msObjects.Clear();
             _fibObjects.Clear();
+            _kzObjects.Clear();
+            _dispObjects.Clear();
+            _obIconObjects.Clear();
             ResetKzBand(_kzNY);
             ResetKzBand(_kzLO);
             ResetKzBand(_kzLC);
@@ -752,12 +771,25 @@ namespace cAlgo.Indicators
         // clears MS objects on each MSS flip). Oldest names are at the front of the list.
         private void TrimMSObjects()
         {
-            const int cap = 400;
-            while (_msObjects.Count > cap)
+            TrimObjectNames(_msObjects, MsObjectCap);
+        }
+
+        // Shared FIFO cap for the object-name registries. Appended newest-last, so the oldest
+        // objects are at the front and get shed first.
+        private void TrimObjectNames(List<string> names, int cap)
+        {
+            while (names.Count > cap)
             {
-                Chart.RemoveObject(_msObjects[0]);
-                _msObjects.RemoveAt(0);
+                Chart.RemoveObject(names[0]);
+                names.RemoveAt(0);
             }
+        }
+
+        // Records a just-created marker object and sheds the oldest once past the cap.
+        private void TrackMarker(List<string> names, string name)
+        {
+            names.Add(name);
+            TrimObjectNames(names, MaxEventMarkers);
         }
 
         // =====================================================================
@@ -809,6 +841,7 @@ namespace cAlgo.Indicators
                     }
                 }
                 _bullishOBs.Insert(0, new OrderBlock { Top = maxima, Btm = minima, BarIndex = loc, ObjectBaseName = NextName("BullOB") });
+                TrimOBs(_bullishOBs, ShowBullOB);
             }
 
             // Update bullish OBs
@@ -837,8 +870,12 @@ namespace cAlgo.Indicators
             }
             // Historical polarity-change marker (Pine: showLabels), edge-triggered
             if (ShowOBLabels && blConf > _blBrkConf && !double.IsNaN(_swingTop.Price))
-                Chart.DrawIcon(NextName("OBLbl_Bl"), ChartIconType.DownTriangle,
+            {
+                string name = NextName("OBLbl_Bl");
+                Chart.DrawIcon(name, ChartIconType.DownTriangle,
                     _swingTop.BarIndex, _swingTop.Price, BearOBColor);
+                TrackMarker(_obIconObjects, name);
+            }
             _blBrkConf = blConf;
 
             // Bearish OB: close breaks below swing low
@@ -862,6 +899,7 @@ namespace cAlgo.Indicators
                     }
                 }
                 _bearishOBs.Insert(0, new OrderBlock { Top = maxima, Btm = minima, BarIndex = loc, ObjectBaseName = NextName("BearOB") });
+                TrimOBs(_bearishOBs, ShowBearOB);
             }
 
             // Update bearish OBs
@@ -889,8 +927,12 @@ namespace cAlgo.Indicators
                 }
             }
             if (ShowOBLabels && brConf > _brBrkConf && !double.IsNaN(_swingBtm.Price))
-                Chart.DrawIcon(NextName("OBLbl_Br"), ChartIconType.UpTriangle,
+            {
+                string name = NextName("OBLbl_Br");
+                Chart.DrawIcon(name, ChartIconType.UpTriangle,
                     _swingBtm.BarIndex, _swingBtm.Price, BullOBColor);
+                TrackMarker(_obIconObjects, name);
+            }
             _brBrkConf = brConf;
         }
 
@@ -943,6 +985,21 @@ namespace cAlgo.Indicators
                         isBull ? VerticalAlignment.Bottom : VerticalAlignment.Top, HorizontalAlignment.Right);
                     ob.RenderedForm = 1;
                 }
+            }
+        }
+
+        // OBs are the only zone collection with no natural bound: entries leave only on full
+        // invalidation, so a ranging market accumulates them forever. Retain a generous multiple
+        // of the visible count -- beyond that an OB can neither be drawn (DrawOBSide skips
+        // i >= visible) nor drive a polarity marker (both checks are gated on i < visible), so
+        // dropping it is unobservable.
+        private void TrimOBs(List<OrderBlock> obs, int visible)
+        {
+            int cap = Math.Max(visible, 1) * ObRetentionFactor;
+            while (obs.Count > cap)
+            {
+                RemoveOBObjects(obs[obs.Count - 1]);
+                obs.RemoveAt(obs.Count - 1);
             }
         }
 
@@ -1092,8 +1149,14 @@ namespace cAlgo.Indicators
             double lo = Bars.LowPrices[index];
             double hi = Bars.HighPrices[index];
 
+            // Pine scans `for i = 0 to math.min(bxBack, size-1)` with bxBack = 10 -- a cap it needs
+            // because its arrays are unbounded. Here both lists are already trimmed to VisibleFVGs
+            // (max 20) on insert, so the whole list is the correct scan range. Scanning a fixed 10
+            // instead left zones 11..VisibleFVGs frozen at their creation geometry and permanently
+            // Active, since this is the only place a zone is extended or break-checked.
+
             // Bullish FVG breaks
-            for (int i = 0; i < Math.Min(10, _bullFVGs.Count); i++)
+            for (int i = 0; i < _bullFVGs.Count; i++)
             {
                 var fvg = _bullFVGs[i];
                 if (!fvg.Active) continue;
@@ -1117,7 +1180,7 @@ namespace cAlgo.Indicators
             }
 
             // Bearish FVG breaks
-            for (int i = 0; i < Math.Min(10, _bearFVGs.Count); i++)
+            for (int i = 0; i < _bearFVGs.Count; i++)
             {
                 var fvg = _bearFVGs[i];
                 if (!fvg.Active) continue;
@@ -1717,9 +1780,13 @@ namespace cAlgo.Indicators
                 if (band.Start < 0)
                 {
                     band.Start = index;
-                    band.Rect = Chart.DrawRectangle(NextName("KZ"), index, KzTop, index + 1, KzBtm, css);
+                    string name = NextName("KZ");
+                    band.Rect = Chart.DrawRectangle(name, index, KzTop, index + 1, KzBtm, css);
                     band.Rect.IsFilled = true;
                     band.Rect.Color = css;
+                    // A finished band keeps its rectangle but drops the handle, so this registry is
+                    // the only thing that can ever reclaim it.
+                    TrackMarker(_kzObjects, name);
                 }
                 else
                 {
@@ -1780,13 +1847,15 @@ namespace cAlgo.Indicators
 
             if (largeBody && cl > op)
             {
-                Chart.DrawIcon("ICT_Disp_Up_" + index, ChartIconType.UpTriangle, index, lo,
-                    DisplacementUpColor);
+                string name = "ICT_Disp_Up_" + index;
+                Chart.DrawIcon(name, ChartIconType.UpTriangle, index, lo, DisplacementUpColor);
+                TrackMarker(_dispObjects, name);
             }
             else if (largeBody && cl < op)
             {
-                Chart.DrawIcon("ICT_Disp_Dn_" + index, ChartIconType.DownTriangle, index, hi,
-                    DisplacementDownColor);
+                string name = "ICT_Disp_Dn_" + index;
+                Chart.DrawIcon(name, ChartIconType.DownTriangle, index, hi, DisplacementDownColor);
+                TrackMarker(_dispObjects, name);
             }
         }
 
@@ -1885,6 +1954,10 @@ namespace cAlgo.Indicators
             double zero = rt == (int)x1 ? y1 : y2;
             double one = rt == (int)x1 ? y2 : y1;
             double df = one - zero;
+            // A zero or NaN range would collapse all eight levels onto one line, or push NaN
+            // coordinates into Chart.DrawTrendLine. Zone geometry can be degenerate when the two
+            // anchors share a price, so bail rather than draw garbage.
+            if (double.IsNaN(df) || df == 0) return;
             int plus = FibExtend ? Math.Max(50, last - rt + 50) : 50;
 
             // Pine per-level palette (silver scaffold, orange/yellow/green retracements) so the
@@ -2020,7 +2093,12 @@ namespace cAlgo.Indicators
                 sum += Math.Abs(Bars.ClosePrices[i] - Bars.OpenPrices[i]);
                 count++;
             }
-            return count > 0 ? sum / count : 0;
+            // NaN until the window is full, matching Pine's ta.sma (na during warmup). The `i >= 0`
+            // clamp above means the first `period-1` bars only ever accumulate a partial window;
+            // averaging that gave an artificially small mean, so early bars reported large bodies
+            // Pine would not. Callers test `body > meanBody`, which is false against NaN -- the
+            // same suppression Pine gets from na.
+            return count == period ? sum / count : double.NaN;
         }
 
         private bool IsInSession(DateTime time, int startHour, int startMin, int endHour, int endMin)
@@ -2128,14 +2206,22 @@ namespace cAlgo.Indicators
             Chart.RemoveObject(liq.ObjectBaseName + "_txt");
         }
 
+        // Bar index -> open time, clamped to the loaded range at BOTH ends. The right-hand
+        // coordinate previously clamped only the upper bound, so a negative index would throw;
+        // zone geometry is derived from bar arithmetic that can legitimately go negative near the
+        // start of history.
+        private DateTime BarTime(int index)
+        {
+            int last = Bars.ClosePrices.Count - 1;
+            return Bars.OpenTimes[Math.Max(0, Math.Min(index, last))];
+        }
+
         // Update objects via their cached handle (no Chart.FindObject lookup in hot loops).
         private void SetRect(ChartRectangle obj, int left, double top, int right, double btm)
         {
             if (obj == null) return;
-            obj.Time1 = Bars.OpenTimes[Math.Max(0, Math.Min(left, Bars.ClosePrices.Count - 1))];
-            obj.Time2 = right < Bars.ClosePrices.Count
-                ? Bars.OpenTimes[right]
-                : Bars.OpenTimes[Bars.ClosePrices.Count - 1];
+            obj.Time1 = BarTime(left);
+            obj.Time2 = BarTime(right);
             obj.Y1 = top;
             obj.Y2 = btm;
         }
@@ -2143,10 +2229,8 @@ namespace cAlgo.Indicators
         private void SetLine(ChartTrendLine obj, int x1, double y1, int x2, double y2)
         {
             if (obj == null) return;
-            obj.Time1 = Bars.OpenTimes[Math.Max(0, Math.Min(x1, Bars.ClosePrices.Count - 1))];
-            obj.Time2 = x2 < Bars.ClosePrices.Count
-                ? Bars.OpenTimes[x2]
-                : Bars.OpenTimes[Bars.ClosePrices.Count - 1];
+            obj.Time1 = BarTime(x1);
+            obj.Time2 = BarTime(x2);
             obj.Y1 = y1;
             obj.Y2 = y2;
         }
