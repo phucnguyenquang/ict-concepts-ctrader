@@ -286,6 +286,22 @@ namespace cAlgo.Indicators
             public int BreakBarIndex = -1;
             public string ObjectBaseName;   // stable -> idempotent redraw, no per-bar NextName churn
             public int RenderedForm = 0;    // 0 = none, 1 = active (line+label), 2 = breaker (box)
+            // Geometry actually on the chart, so a per-tick redraw can be skipped when nothing about
+            // this OB moved. RenderedForm alone only catches active<->breaker transitions.
+            public double DrawnTop = double.NaN;
+            public double DrawnBtm = double.NaN;
+            public int DrawnRight = int.MinValue;
+
+            public bool NeedsRedraw(int right, int form) =>
+                RenderedForm != form || DrawnRight != right || DrawnTop != Top || DrawnBtm != Btm;
+
+            public void MarkDrawn(int right, int form)
+            {
+                DrawnTop = Top;
+                DrawnBtm = Btm;
+                DrawnRight = right;
+                RenderedForm = form;
+            }
         }
 
         // A rectangular zone drawn as two cached rects: a translucent Fill and a crisp Border on top
@@ -416,6 +432,18 @@ namespace cAlgo.Indicators
 
         // Fibonacci
         private readonly List<string> _fibObjects = new List<string>();
+        // Whether the fib set is currently on the chart, so it is torn down exactly once when the
+        // source stops resolving rather than on every tick.
+        private bool _fibDrawn;
+
+        // Pine per-level palette (silver scaffold, orange/yellow/green retracements) so the 0.618
+        // "golden pocket" reads distinctly instead of blending into one gray. Constant, so they are
+        // built once rather than per tick.
+        private static readonly Color FibSilver = Color.FromArgb(242, 178, 181, 190);      // 0 / 1 anchors
+        private static readonly Color FibSilverFaint = Color.FromArgb(128, 178, 181, 190); // diagonal / vertical
+        private static readonly Color FibOrange = Color.FromArgb(191, 255, 152, 0);        // 0.236 / 0.786
+        private static readonly Color FibYellow = Color.FromArgb(191, 255, 235, 59);       // 0.382 / 0.618 / 1.618
+        private static readonly Color FibGreen = Color.FromArgb(191, 76, 175, 80);         // 0.5
 
         // Killzone timezones (resolved once, may be null if unavailable)
         private TimeZoneInfo _tzNewYork;
@@ -489,6 +517,7 @@ namespace cAlgo.Indicators
             _tzResolved = false;
             _msObjects.Clear();
             _fibObjects.Clear();
+            _fibDrawn = false;
             _kzObjects.Clear();
             _dispObjects.Clear();
             _obIconObjects.Clear();
@@ -604,6 +633,8 @@ namespace cAlgo.Indicators
             // ---- Fibonacci on last bar (Pine: barstate.islast) ----
             if (FibSource != FibOption.None)
                 DrawFibonacci(index);
+            else
+                ClearFibObjects();   // switched to None: shed the set once
         }
 
         // =====================================================================
@@ -961,13 +992,17 @@ namespace cAlgo.Indicators
         // Render one OB side with stable per-OB names so cTrader updates objects in place
         // (no per-bar remove-all/recreate-all, no unbounded NextName growth). OBs that fall
         // out of the visible window or change form (active <-> breaker) shed their stale objects.
+        // Runs on every tick, so each OB is redrawn only when its geometry or form actually moved.
         private void DrawOBSide(List<OrderBlock> obs, int visible, Color c, Color breakC, bool isBull, int extBars)
         {
+            // Nothing past `visible` is ever drawn, and TrimOBs bounds the tail, so stop early
+            // instead of walking the whole list every tick.
+            int upto = Math.Min(visible, obs.Count);
             for (int i = 0; i < obs.Count; i++)
             {
                 var ob = obs[i];
 
-                if (i >= visible)
+                if (i >= upto)
                 {
                     if (ob.RenderedForm != 0)
                         RemoveOBObjects(ob);
@@ -976,6 +1011,8 @@ namespace cAlgo.Indicators
 
                 if (ob.Breaker)
                 {
+                    // Breaker boxes track the live right edge, so they refresh once per bar.
+                    if (!ob.NeedsRedraw(extBars, 2)) continue;
                     if (ob.RenderedForm == 1)   // was active line+label -> drop before switching form
                         RemoveOBObjects(ob);
                     // Pine breaker: distinct break colour, drawn as fill + border like other zones
@@ -985,20 +1022,22 @@ namespace cAlgo.Indicators
                     var bd = Chart.DrawRectangle(ob.ObjectBaseName + "_bd", ob.BarIndex, ob.Top, extBars, ob.Btm,
                         Color.FromArgb(ZoneBorderOpacity, breakC.R, breakC.G, breakC.B));
                     bd.IsFilled = false;
-                    ob.RenderedForm = 2;
+                    ob.MarkDrawn(extBars, 2);
                 }
                 else
                 {
+                    // Pine active OB: short line from the OB origin (loc -> loc+10), not a long ray.
+                    // Fixed geometry, so after the first draw this never needs touching again.
+                    int obRight = ob.BarIndex + 10;
+                    if (!ob.NeedsRedraw(obRight, 1)) continue;
                     if (ob.RenderedForm == 2)   // was breaker box -> drop before switching form
                         RemoveOBObjects(ob);
                     double lvl = isBull ? ob.Btm : ob.Top;
-                    // Pine active OB: short line from the OB origin (loc -> loc+10), not a long ray
-                    int obRight = ob.BarIndex + 10;
                     Chart.DrawTrendLine(ob.ObjectBaseName + "_ln", ob.BarIndex, lvl, obRight, lvl,
                         c, 2, LineStyle.Solid);
                     StyledText(ob.ObjectBaseName + "_lbl", isBull ? "+OB" : "-OB", obRight, lvl, c,
                         isBull ? VerticalAlignment.Bottom : VerticalAlignment.Top, HorizontalAlignment.Right);
-                    ob.RenderedForm = 1;
+                    ob.MarkDrawn(obRight, 1);
                 }
             }
         }
@@ -1024,7 +1063,12 @@ namespace cAlgo.Indicators
             Chart.RemoveObject(ob.ObjectBaseName + "_bd");
             Chart.RemoveObject(ob.ObjectBaseName + "_ln");
             Chart.RemoveObject(ob.ObjectBaseName + "_lbl");
+            // Form 0 already forces the next NeedsRedraw to fire; clear the cached geometry too so
+            // nothing stale can match if this OB is drawn again later.
             ob.RenderedForm = 0;
+            ob.DrawnTop = double.NaN;
+            ob.DrawnBtm = double.NaN;
+            ob.DrawnRight = int.MinValue;
         }
 
         // =====================================================================
@@ -1882,10 +1926,10 @@ namespace cAlgo.Indicators
         // plus a 1.618 extension drawn to the right of the right-most anchor.
         private void DrawFibonacci(int index)
         {
-            foreach (var n in _fibObjects)
-                Chart.RemoveObject(n);
-            _fibObjects.Clear();
-
+            // Runs on every tick of the live bar. All fib object names are stable, so redrawing
+            // updates them in place -- the objects are only torn down when the source stops
+            // resolving. Removing them unconditionally here meant ~18 destroy/recreate cycles per
+            // tick, which is what Pine avoids by holding its levels as persistent `var line`s.
             double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
             bool ok = false;
 
@@ -1963,7 +2007,7 @@ namespace cAlgo.Indicators
                     break;
             }
 
-            if (!ok) return;
+            if (!ok) { ClearFibObjects(); return; }
 
             int last = Bars.ClosePrices.Count - 1;
             int rt = (int)Math.Max(x1, x2);
@@ -1973,30 +2017,37 @@ namespace cAlgo.Indicators
             // A zero or NaN range would collapse all eight levels onto one line, or push NaN
             // coordinates into Chart.DrawTrendLine. Zone geometry can be degenerate when the two
             // anchors share a price, so bail rather than draw garbage.
-            if (double.IsNaN(df) || df == 0) return;
+            if (double.IsNaN(df) || df == 0) { ClearFibObjects(); return; }
             int plus = FibExtend ? Math.Max(50, last - rt + 50) : 50;
 
-            // Pine per-level palette (silver scaffold, orange/yellow/green retracements) so the
-            // 0.618 "golden pocket" reads distinctly instead of blending into one gray.
-            Color silver = Color.FromArgb(242, 178, 181, 190);   // 0 / 1 anchors (transp 5)
-            Color silverFaint = Color.FromArgb(128, 178, 181, 190); // diagonal / vertical (transp 50)
-            Color orange = Color.FromArgb(191, 255, 152, 0);     // 0.236 / 0.786 (transp 25)
-            Color yellow = Color.FromArgb(191, 255, 235, 59);    // 0.382 / 0.618 / 1.618
-            Color green = Color.FromArgb(191, 76, 175, 80);      // 0.5
+            // Same stable name set every time, so repopulate the registry rather than growing it.
+            _fibObjects.Clear();
 
             // Diagonal (dashed) across the move + vertical projection (dotted) at the right anchor
-            FibLine("diag", (int)x1, y1, (int)x2, y2, silverFaint, LineStyle.Lines);
-            FibLine("vert", rt, zero, rt, zero + df * 1.618, silverFaint, LineStyle.Dots);
+            FibLine("diag", (int)x1, y1, (int)x2, y2, FibSilverFaint, LineStyle.Lines);
+            FibLine("vert", rt, zero, rt, zero + df * 1.618, FibSilverFaint, LineStyle.Dots);
 
             // Levels (label : multiplier of df from the 0 anchor)
-            FibLevel("0",    rt, zero,             plus, silver, "0");
-            FibLevel("0236", rt, zero + df * 0.236, plus, orange, "0.236");
-            FibLevel("0382", rt, zero + df * 0.382, plus, yellow, "0.382");
-            FibLevel("0500", rt, zero + df * 0.500, plus, green,  "0.5");
-            FibLevel("0618", rt, zero + df * 0.618, plus, yellow, "0.618");
-            FibLevel("0786", rt, zero + df * 0.786, plus, orange, "0.786");
-            FibLevel("1",    rt, one,              plus, silver, "1");
-            FibLevel("1618", rt, zero + df * 1.618, plus, yellow, "1.618");
+            FibLevel("0",    rt, zero,              plus, FibSilver, "0");
+            FibLevel("0236", rt, zero + df * 0.236, plus, FibOrange, "0.236");
+            FibLevel("0382", rt, zero + df * 0.382, plus, FibYellow, "0.382");
+            FibLevel("0500", rt, zero + df * 0.500, plus, FibGreen,  "0.5");
+            FibLevel("0618", rt, zero + df * 0.618, plus, FibYellow, "0.618");
+            FibLevel("0786", rt, zero + df * 0.786, plus, FibOrange, "0.786");
+            FibLevel("1",    rt, one,               plus, FibSilver, "1");
+            FibLevel("1618", rt, zero + df * 1.618, plus, FibYellow, "1.618");
+            _fibDrawn = true;
+        }
+
+        // Tear the fib set down once, when the source stops resolving (no anchors, or a degenerate
+        // range). Guarded so a chart with Fibonacci off does not issue removals every tick.
+        private void ClearFibObjects()
+        {
+            if (!_fibDrawn) return;
+            foreach (var n in _fibObjects)
+                Chart.RemoveObject(n);
+            _fibObjects.Clear();
+            _fibDrawn = false;
         }
 
         // FVG / BPR / NWOG: two boxes, diagonal from left-most box's far corner to right-most box's.
@@ -2143,11 +2194,12 @@ namespace cAlgo.Indicators
             HorizontalAlignment halign = HorizontalAlignment.Center,
             bool bold = false)
         {
+            // No removal here: ShowLabels cannot change without cTrader reloading the indicator
+            // (parameter edits re-run Initialize against a clean chart), so there is never a stale
+            // label to shed. Removing unconditionally cost one RemoveObject per label per tick --
+            // on the live bar that is every fib level and OB label, every tick, for nothing.
             if (!ShowLabels)
-            {
-                Chart.RemoveObject(name);
                 return null;
-            }
             var t = Chart.DrawText(name, text, barIndex, y, color);
             t.FontSize = LabelSize;
             t.VerticalAlignment = valign;
