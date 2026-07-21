@@ -27,7 +27,7 @@ All implemented and at parity with the Pine source:
 
 | File | Role |
 |------|------|
-| `ICTConcepts_v3.algo.cs` | **The C# indicator** (class `ICTConcepts`, ~1,780 lines). The only edited source. |
+| `ICTConcepts_v3.algo.cs` | **The C# indicator** (class `ICTConcepts`, ~2,120 lines). The only edited source. |
 | `LuxAlgo ICT Concepts Indicator.rtf` | Original Pine Script v5 — source of truth / spec (RTF-wrapped). |
 | `ICTConcepts.csproj` | Local build target (net6.0 + `cTrader.Automate` NuGet) — compile-checks without the Automate IDE. |
 | `IMPROVEMENTS.md` | Module-by-module review: improvement log + verified false positives that must **not** be "fixed". |

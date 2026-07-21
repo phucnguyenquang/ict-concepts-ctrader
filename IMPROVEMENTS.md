@@ -29,27 +29,18 @@ them would introduce regressions.
 
 ## Tier 1 — Feature parity gaps
 
-### 1. Fibonacci module is entirely missing
-The header comment lists "Fibonacci" as a module, but there is **zero implementation** (grep finds
-only the header line). Pine has a full module:
-- `iFib` source selector: `FVG / BPR / OB / Liq / VI / NWOG / NONE`
-- `iExt` extend-right toggle
-- Levels 0.236 / 0.382 / 0.5 / 0.618 / 0.786 and extension 1.618
-- Drawn between the last two objects of the selected source, on the last bar.
+### 1. Fibonacci module is entirely missing  ✅ FIXED
+Pine has a full module and the port had none. **Now implemented:** `FibSource` (`FVG / BPR / OB /
+Liq / VI / NWOG / None`) and `FibExtend` parameters plus `DrawFibonacci(index)`, drawing
+0 / 0.236 / 0.382 / 0.5 / 0.618 / 0.786 / 1 and the 1.618 extension between the last two objects of
+the selected source, on the last bar. Anchor geometry is shared via `BoxPairFib` / `LeftPairFib`.
 
-**Action:** add `FibSource`/`FibExtend` parameters and a `DrawFibonacci(index)` method that reuses
-the existing zone lists (`_bullFVGs`, `_bullishOBs`, `_buysideLiq`, …).
-
-### 2. Killzone timezone / DST handling is wrong
-`DrawKillzones()` (~1318–1363) hardcodes fixed UTC windows with `TimeSpan utcOffset = TimeSpan.Zero`
-and assumes bar times are UTC. Pine uses timezone-aware sessions (`America/New_York`,
-`Europe/London`, `Asia/Tokyo`) and therefore auto-handles DST.
-
-**Impact:** off by 1h for roughly half the year (US + UK DST), and wholesale wrong when the broker's
-server time is not UTC.
-
-**Action:** convert `Bars.OpenTimes[index]` via `TimeZoneInfo` for each session's real exchange
-timezone; correct the misleading parameter labels.
+### 2. Killzone timezone / DST handling is wrong  ✅ FIXED
+`DrawKillzones()` hardcoded fixed UTC windows and assumed bar times were UTC — off by 1h for
+roughly half the year, and wholesale wrong on a non-UTC server. **Now fixed:** `_tzNewYork` /
+`_tzLondon` / `_tzTokyo` are resolved once via `FindTimeZone()` (IANA id with a Windows-id
+fallback), and `InSessionTz()` converts each bar with `TimeZoneInfo.ConvertTimeFromUtc`, so DST is
+handled automatically.
 
 ---
 
@@ -131,3 +122,100 @@ not pixel-parity.
 > The remaining color/border items are deliberately left for an interactive cTrader session:
 > they're subjective tuning that needs the chart rendered to judge, and changing them blind risks
 > regressing the look. Everything structural and logic-level is done and compiles clean.
+
+---
+
+## Tier 5 — Second audit pass
+
+A full re-read of the file against the Pine source. Everything here is **done**; the visual
+checklist at the end of this section is what still needs a live chart to confirm.
+
+### 9. Unbounded chart-object growth  ✅ FIXED
+Killzone bands, displacement triangles, and OB polarity triangles were the only object families
+with no lifecycle at all — created and never tracked or removed. Pine gets these free (`bgcolor`
+and `plotshape` cost no objects); here each is a real `ChartObject`, so a long Historical-mode
+chart accumulated thousands. Each is now registered in a name list (`_kzObjects`, `_dispObjects`,
+`_obIconObjects`) capped by the new **Max Event Markers** parameter, via the shared
+`TrackMarker` / `TrimObjectNames` helpers that generalise the old `TrimMSObjects`.
+
+`_bullishOBs` / `_bearishOBs` were also the only zone collections never trimmed — they shrank only
+on full invalidation. `TrimOBs` now caps both at `ObRetentionFactor ×` the visible count. Beyond
+that an OB can neither be drawn nor drive a polarity marker, so shedding it is unobservable.
+
+### 10. FVG break-scan depth was hardcoded  ✅ FIXED
+`UpdateFVGBreaks` scanned `Math.Min(10, count)` while `VisibleFVGs` allows 20. This is the **only**
+place a zone is extended or break-checked, so zones 11–20 froze at their creation geometry and
+stayed `Active` forever. Pine's `bxBack = 10` is a cap it needs because its arrays are unbounded;
+both lists here are already trimmed to `VisibleFVGs` on insert, so the whole list is the correct
+range.
+
+### 11. `MeanBody` warmup diverged from `ta.sma`  ✅ FIXED
+The `i >= 0` clamp meant the first `period-1` bars averaged a *partial* window, giving an
+artificially small mean, so early bars reported large bodies Pine would not. Pine's `ta.sma`
+returns `na` until the window fills. Now returns `NaN` until `count == period`; callers test
+`body > meanBody`, which is false against `NaN` — the same suppression Pine gets from `na`.
+
+### 12. Pine-parity deviations in drawn output  ✅ FIXED
+| Deviation | Fix |
+|---|---|
+| NWOG/NDOG mid-line started at the box's left edge, drawing back across the weekend/overnight gap | Pine draws it from `monOi` / `cuDOi` extending right. `GapZone.GapEndBar` (was the inert `EndBar`) now carries the gap's right edge, used both as the line's start and — matching Pine, which never calls `set_right` on these boxes — as the box's logical right edge for the Fibonacci anchor. |
+| VI Fibonacci anchor was one bar left on both ends | Pine takes `math.max` over both of a zone's line `x1`s, and its `l1`/`l2` sit at `n-1`/`n`, so the anchor is `n`. `VIZone.StartBar` holds `l1`'s bar, hence `+1`. |
+| OB extreme-scan kept the newer bar on a tie | Pine's `minima == min[i]` / `maxima == max[i]` still holds on a tie, selecting the *older* bar. `<` / `>` became `<=` / `>=`. |
+| Liquidity zones carried a fully-transparent rectangle that was never extended | Removed. `UpdateLiquidityBreaks` draws the box for real, with the correct right edge, when the zone is swept. One fewer object per zone. |
+
+### 13. Per-tick rendering cost  ✅ FIXED
+`RenderLiveBar` runs on every tick and both draw paths did full work unconditionally.
+`DrawFibonacci` removed and recreated its whole ~18-object set per tick — the names were already
+stable, so the unconditional delete was the only thing forcing destroy/recreate; it now tears down
+exactly once, via `ClearFibObjects`, when the source stops resolving. `DrawOBSide` walked the whole
+list and reissued every draw call; `OrderBlock` now caches its drawn geometry (`NeedsRedraw` /
+`MarkDrawn`) so active OBs draw once and breakers refresh once per bar. `StyledText` no longer
+issues a `RemoveObject` per label per tick when labels are off.
+
+### 14. Bull/bear duplication  ✅ FIXED
+~450 lines of near-verbatim mirrors collapsed into the shape `UpdateBPRSide` already demonstrated:
+`DetectLiquidity`, `UpdateLiquiditySide`, `ScanForOB`, `UpdateOBSide`, `DrawPolarityMarker`,
+`AddOrWidenFVG`, `AddOrExtendBPR`, `UpdateFVGSide`, `AddVIZone`, `DrawMSLevel`, `IsLargeBody`.
+Magic numbers became named constants tied to their Pine origin (`ZoneExtend`, `LiqExtend`,
+`ObLineExtend`, `ObBoxExtend`, `FibProject`, and the fill alphas). Write-only fields removed:
+`_prevDayOfWeek`, `GapZone.IsNWOG`, `FVGZone.IsBullish`/`Broken`, `VIZone.IsBullish`,
+`LiqZone.IsBuyside`. Net −182 lines.
+
+### ⚠️ Additions to the false-positive list
+
+| Reported "bug" | Verdict |
+|---|---|
+| `DrawZoneBox` re-assigns `.Color` right after `DrawRectangle` with the same colour | **Keep.** That method doubles as the restyle path (active → touched → broken); a draw-by-name onto an existing object is not guaranteed to re-apply the colour argument. Only the duplicated `FromArgb` allocations were removed. |
+| `Show BPR` does nothing unless `Show FVGs` is also on | **Correct, matches Pine** — the whole imbalance block sits behind `shwFVG`, and BPR is derived from the FVG lists. Only the parameter label was misleading; it now reads "Show BPR instead of FVGs (needs Show FVGs)". |
+| NWOG/NDOG zero-width guard (`Math.Abs(top - btm) > 0`) is not in Pine | **Keep.** Pine will happily create a degenerate box; suppressing it is a deliberate improvement. Documented here so it is not "restored". |
+| `ShowMSS = false` hides all MSS lines where Pine hides only the newest | **Keep.** Pine keeps creating every MSS line and only nulls `get(0)`'s colour, so older lines stay visible in Historical mode. The C# behaviour is more sensible and the BOS dedupe still tracks `_lastMssLvlUp/Dn` unconditionally. |
+
+### Still open
+
+- **Bar-index invalidation on history load.** Every zone stores absolute `int` bar indices. When
+  cTrader back-fills older bars these shift, and `_lastCalcIndex` is only reset in `Initialize`, so
+  the catch-up loop will not re-process. Not observed in practice; would need a defensive
+  `Bars.OpenTimes` sanity check.
+- **Tier 4 colour/border tuning** (above) — unchanged, still needs a live chart.
+- **`isDark` / `chart.bg_color` adaptation.** Pine derives `isDark` from the chart background and
+  adapts colours; the port has no equivalent.
+
+### Visual checklist for Tier 5
+
+`dotnet build` is clean (0 errors, 0 warnings) but proves compilation only — it does not render.
+Run each of these in **both Present and Historical** mode, since object lifecycle differs:
+
+| Check | What to look for |
+|---|---|
+| Killzone bands | Multi-month Historical chart: bands still shade correctly and the count is now bounded by **Max Event Markers**. Verify the Mar/Nov DST boundaries shift with the exchange, not UTC. |
+| Order blocks | Active OBs still render as a short line + `+OB`/`-OB` label; breakers as a box. Form transitions leave no orphan objects. |
+| FVG | Set `VisibleFVGs` above 10 — zones 11–20 must now extend and break like the first 10. This is the whole point of #10. |
+| NWOG/NDOG | Mid-line starts at the Monday-open / current-day bar, **not** back across the gap. Box span unchanged. |
+| Fibonacci | Cycle `FibSource` through all 7 values. The VI anchor sits one bar right of where it was. No flicker on live ticks. |
+| Displacement | No triangles on the first `MSLength` bars of the chart (the `MeanBody` warmup fix). |
+| Liquidity | Zones and break shading unchanged from previous behaviour. |
+| Per-tick cost | On a live tick stream the chart stays responsive; no redraw flicker on OBs or fib. |
+
+Compare against the Pine indicator on TradingView with matching inputs. Tier 5 §12 changes output
+**deliberately** — verify it changed the *right* way. Tier 5 §14 must change nothing at all —
+verify it didn't.

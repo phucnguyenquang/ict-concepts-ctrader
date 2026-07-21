@@ -8,7 +8,7 @@ cTrader / cAlgo C# indicator. The repository contains (no unit tests):
 | File | Role |
 |------|------|
 | `LuxAlgo ICT Concepts Indicator.rtf` | **Original Pine Script v5** — the source of truth / spec (~1,227 lines, wrapped in RTF). |
-| `ICTConcepts_v3.algo.cs` | **C# conversion** for cTrader (~1,780 lines, class `ICTConcepts : Indicator`). |
+| `ICTConcepts_v3.algo.cs` | **C# conversion** for cTrader (~2,120 lines, class `ICTConcepts : Indicator`). |
 | `ICTConcepts.csproj` | Local build target (net6.0 + `cTrader.Automate` NuGet) — compiles the `.cs` without the Automate IDE. |
 | `IMPROVEMENTS.md` | Module-by-module review: verified false positives, plus the Tier 1–4 improvement log. |
 
@@ -41,8 +41,16 @@ behavior and visuals.
 
   (NWOG/NDOG is **not** gated by the Present 500-bar window — it needs Friday-close tracking across
   all history.)
-- **Per-module pattern:** each concept is a `Calculate<X>()` (logic/state) + `Draw<X>()` (chart
-  rendering) pair, e.g. `CalculateOrderBlocks()` / `DrawOrderBlocks()`.
+- **Per-module pattern:** the intent is a `Calculate<X>()` (logic/state) + `Draw<X>()` (chart
+  rendering) pair, e.g. `CalculateOrderBlocks()` / `DrawOrderBlocks()`. In practice only Order
+  Blocks, FVG, BPR, and Liquidity actually split that way. ZigZag, Market Structure, VI and
+  NWOG/NDOG **inline their drawing** into the `Calculate` method (they draw on discrete events,
+  not every bar), and Killzones, Displacement and Fibonacci are **draw-only** (no state to keep).
+  Follow the pair when adding a module with per-bar state; don't force it otherwise.
+- **Bull/bear symmetry:** almost every module handles both directions through one
+  direction-parameterised helper (`DetectLiquidity`, `ScanForOB`, `AddOrWidenFVG`,
+  `UpdateFVGSide`, `UpdateBPRSide`, …) rather than two mirrored blocks. Keep new work in that
+  shape — the mirrors were deduplicated deliberately.
 - **Mode:** `Present` incrementally updates long-lived objects in place via cached handles (and
   clears MS objects on each MSS flip / trims collections to their visible limits); `Historical`
   accumulates objects across all bars. Neither mode does a full clear-and-redraw every bar.
@@ -80,6 +88,19 @@ OB leaves the visible window, or when it's invalidated. **`NextName()` is called
 never per draw**, so the counter stays bounded. Cleanup uses `Chart.RemoveObject(name)` plus helpers
 like `ClearMSObjects()` / `RemoveLiqObjects()`. Labels go through `StyledText()` for a consistent font.
 
+**Every object family must have a lifecycle.** The "fire and forget" markers that have no owning
+zone object — killzone bands, displacement triangles, OB polarity triangles — are registered in a
+name list (`_kzObjects`, `_dispObjects`, `_obIconObjects`) and FIFO-trimmed by `TrackMarker()` /
+`TrimObjectNames()` against the `Max Event Markers` parameter. Pine gets these free (`bgcolor` and
+`plotshape` cost no objects), which is exactly why they're easy to leak here. If you add a draw
+that isn't reachable from a zone's cached handle, register it.
+
+**Per-tick draw paths must be dirty-checked.** `RenderLiveBar` runs on every tick, so anything it
+calls redraws continuously unless guarded: `DrawOBSide` compares against `OrderBlock`'s cached
+`DrawnTop`/`DrawnBtm`/`DrawnRight`, and the Fibonacci set uses stable names and is torn down only
+by `ClearFibObjects()` when the source stops resolving (Pine holds its levels as persistent
+`var line`s for the same reason).
+
 ## Conversion Status / Parity
 
 | Module | Pine | C# | Notes |
@@ -105,15 +126,26 @@ parameter group. The remaining deferred piece is **two-rect border/fill separati
 a `ChartRectangle` one colour for both), which needs a live chart to judge — plus fine-tuning the
 label vertical-alignment direction and killzone session labels. See `IMPROVEMENTS.md`.
 
+**Tier 5 (second audit pass) is done:** unbounded object growth bounded, the FVG break-scan depth
+and `MeanBody` warmup corrected, four Pine-parity deviations in drawn output fixed (NWOG/NDOG
+mid-line start bar, VI fib anchor, OB tie-breaking, liquidity box), the per-tick OB and Fibonacci
+redraws eliminated, and ~450 lines of bull/bear duplication collapsed. These changes have **not yet
+been visually confirmed on a live chart** — see the checklist in `IMPROVEMENTS.md`.
+
 See `IMPROVEMENTS.md` for the full review, including verified **false positives that must not be
 "fixed"** (e.g. liquidity break direction, pivot confirmation, OB box/line rendering).
 
 ## Conventions
 
-- Add new features as a `Calculate<X>()` / `Draw<X>()` pair following the existing modules.
+- Add new features as a `Calculate<X>()` / `Draw<X>()` pair following the existing modules (see the
+  caveat in **C# Architecture** — draw-only and inlined-draw modules are legitimate).
+- Handle bull and bear through one direction-parameterised helper, not two mirrored blocks.
 - Use `_`-prefixed instance fields for persistent state; keep region/section comment headers.
-- Dynamically trim zone collections to their "visible" limits (e.g. `VisibleFVGs`, `VisibleLiq`)
-  to bound memory and object count.
+- Dynamically trim **every** collection and object family — zone lists to their "visible" limits
+  (`VisibleFVGs`, `VisibleLiq`, `VisibleVIs`), Order Blocks via `TrimOBs`, and marker objects via
+  `TrackMarker`. Nothing may grow without a bound.
+- Prefer a named constant over a bare literal for anything carried over from Pine (`ZoneExtend`,
+  `LiqExtend`, `ObBoxExtend`, the fill alphas), so the mapping back to the source stays legible.
 - Guard against NaN and index out of bounds, matching existing checks.
 - **No external dependencies** — cTrader/cAlgo API only.
 
