@@ -2043,13 +2043,13 @@ namespace cAlgo.Indicators
             z.Border.LineStyle = borderStyle;
         }
 
-        // Active zone at the user's opacity; broken zones derive from the same params so the
-        // active > broken hierarchy survives any tuning.
+        // Active zones use the user's opacity; broken zones keep a softer fill with a readable
+        // dotted border at the user's border opacity.
         private void DrawActiveZone(ZoneBox z, Color c) =>
             DrawZoneBox(z, c, ZoneFillOpacity, ZoneBorderOpacity, LineStyle.Solid);
 
         private void DrawBrokenZone(ZoneBox z, Color breakC) =>
-            DrawZoneBox(z, breakC, ZoneFillOpacity / 3, ZoneBorderOpacity / 2, LineStyle.Dots);
+            DrawZoneBox(z, breakC, ZoneFillOpacity * 2 / 3, ZoneBorderOpacity, LineStyle.Dots);
 
         private void SetZoneRects(ZoneBox z)
         {

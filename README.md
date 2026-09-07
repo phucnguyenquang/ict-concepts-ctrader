@@ -8,7 +8,7 @@ cTrader API allows. The Pine source is the **authoritative spec**; the C# file i
 
 ## Modules
 
-All implemented and at parity with the Pine source:
+All modules are implemented; visual parity is assessed with the checklist in `IMPROVEMENTS.md`.
 
 | Module | Notes |
 |--------|-------|
@@ -31,7 +31,7 @@ All implemented and at parity with the Pine source:
 | `LuxAlgo ICT Concepts Indicator.rtf` | Original Pine Script v5 — source of truth / spec (RTF-wrapped). |
 | `ICTConcepts.csproj` | Local build target (net6.0 + `cTrader.Automate` NuGet) — compile-checks without the Automate IDE. |
 | `IMPROVEMENTS.md` | Module-by-module review: improvement log + verified false positives that must **not** be "fixed". |
-| `CLAUDE.md` | Project guide: architecture, Pine→cTrader mapping, conventions, build/deploy. |
+| `AGENTS.md` | Sole Codex project guidance: authority, architecture, lifecycle safeguards, verification. |
 
 ## Build
 
@@ -48,35 +48,44 @@ render the indicator — only cTrader can host it on a chart with live data.
 
 > There are **no unit tests**; runtime correctness is verified visually by loading the indicator
 > in cTrader and comparing against the Pine indicator on TradingView. Test in **both** `Present`
-> (real-time, redraws each bar) and `Historical` (accumulates) modes when touching any `Draw<X>()`.
+> (updates objects in place) and `Historical` (accumulates) modes when touching any `Draw<X>()`.
 
 ## Deploy to cTrader
 
-Deployed under the indicator name **`ICT v2`** at `~/cAlgo/Sources/Indicators/ICT v2/`
-(note `~/cAlgo`, not `~/Documents/cAlgo`):
+The existing chart indicator is **`ICT v2`**, installed at
+`~/cAlgo/Sources/Indicators/ICT v2.algo` (not `~/Documents/cAlgo`).
+From this repository, back up that exact package before deployment, then run:
 
-```
-~/cAlgo/Sources/Indicators/
-├── ICT v2.algo                 ← compiled output (cTrader rebuilds this)
-└── ICT v2/
-    ├── ICT v2.sln
-    └── ICT v2/
-        ├── ICT v2.cs           ← deploy target: copy ICTConcepts_v3.algo.cs here
-        └── ICT v2.csproj
+```bash
+dotnet build ICTConcepts.csproj '-p:_AlgoRootDirectoryName=ICT v2' '-p:AssemblyName=ICT v2'
 ```
 
-To deploy: back up the existing `ICT v2.cs` (timestamped), copy `ICTConcepts_v3.algo.cs` over it,
-`dotnet build "ICT v2.csproj"` to confirm it compiles, then build in cTrader. Update **in place**
-so charts already running `ICT v2` pick up the changes. This repo remains the source of truth;
-the cTrader copy is deploy-only (one-way).
+The installed cTrader build tooling automatically copies the generated package into the
+Indicators folder. Compare its SHA-256 with `bin/Debug/net6.0/ICT v2.algo`, then reload
+**ICT v2** on the chart. Package copying does not establish which binary a chart has loaded.
+The override matches the existing package/assembly identity; verify it after SDK upgrades.
+
+A plain build derives the package name from the parent directory and currently publishes
+`cTrader Source Codes.algo`, which does **not** replace ICT v2. Use
+`dotnet build ICTConcepts.csproj -p:AlgoPublish=false` for compile-only verification.
+
+The separate `~/cAlgo/Sources/Indicators/ICT v2/ICT v2/ICT v2.cs` remains a stale deploy-only
+copy. Rebuilding that project can restore old behavior. Use the canonical source and command
+above; if Automate source editing is needed, back up and synchronize that copy first.
 
 ## Status
 
-All modules feature-complete; compiles clean (0 warnings). Tier 1–3 improvements (feature parity,
-timezone/DST, object-churn/performance, constants promoted to parameters) are done. Only **Tier 4 —
-visual fidelity** remains (exact RGBA/opacity hierarchy, box border/fill, line-style mapping),
-deliberately deferred because it needs the indicator rendered on a live cTrader chart to judge.
-See `IMPROVEMENTS.md` for details.
+Tier 1–3 and Tier 5 code improvements are implemented. Historical audit results and remaining
+visual checks are recorded in `IMPROVEMENTS.md`; they are not a claim of exhaustive runtime parity.
+
+On September 7, 2026, filled FVG/BPR contrast changed from default fill/border alpha 15/80 to
+30/160, retaining break colors and dotted borders. The user verified the filled-FVG fix after
+corrected deployment to ICT v2. Build and independent code review passed. Full TradingView,
+BPR, and Present/Historical matrix coverage was not separately reported.
+
+`AGENTS.md` consolidates the former Claude guidance for Codex/GPT-6 Astra. Its concise autonomy,
+verification, and communication rules follow the [official Astra guidance](https://developers.openai.com/api/docs/guides/latest-model).
+Model selection remains in Codex settings; this repository does not change account/global configuration.
 
 ## Credits
 

@@ -1,8 +1,9 @@
 # ICTConcepts_v3 — Improvement Review
 
 A module-by-module comparison of the C# cTrader port (`ICTConcepts_v3.algo.cs`) against the Pine v5
-source of truth (`LuxAlgo ICT Concepts Indicator.rtf`). Items are grouped by priority. Each was
-**verified by reading the actual code**, not taken from a summary.
+source of truth (`LuxAlgo ICT Concepts Indicator.rtf`). Items are grouped by priority and preserve the earlier audit history. Names and observations
+in historical findings may describe the pre-fix implementation; the dated update at the end
+records the current visibility change and acceptance evidence.
 
 > Build locally with `dotnet build ICTConcepts.csproj` (net6.0 + `cTrader.Automate`). This catches
 > all C# / cAlgo-API errors without opening the Automate IDE. It does **not** render the indicator —
@@ -84,7 +85,7 @@ invalidated (`RemoveOBObjects`). `NextName` is now called per-OB-creation (bound
 ### 7. Hardcoded constants Pine exposes  ✅ FIXED
 ATR period, the ZigZag history cap (formerly `MaxZZSize = 50`), and the body-size percentage
 (`perc_Body`) are now `[Parameter]`s: `AtrPeriod` (default 10), `ZzHistory` (default 50), and
-`BodyPercent` (default 0.36) — all in the **General** group.
+`BodyPercent` (default 0.36) — all in the **Advanced** group.
 
 ### 8. Cosmetic  ✅ FIXED
 The misleading liquidity locals were renamed to `clusterMax`/`clusterMin` (with an explanatory
@@ -96,8 +97,8 @@ extreme, not the cluster accumulators. Keep the header module list honest as mod
 
 ## Tier 4 — Visual fidelity / aesthetics (TradingView parity)
 
-The TradingView render is clean and easy to scan; the cTrader port is not. Most of the gap is
-**rendering, not data**.
+The earlier review identified rendering differences requiring chart-based iteration.
+The entries below distinguish implemented changes from remaining visual checks.
 
 - **Killzones → full-height bands.** Pine `bgcolor()` shades the entire pane; the C# draws
   bounded-height rectangles. Redraw each session with a very large Y range to emulate full-height
@@ -106,12 +107,11 @@ The TradingView render is clean and easy to scan; the cTrader port is not. Most 
   full-height rectangle (`KzTop`/`KzBtm` = ±1e9) at alpha 18 (≈ Pine's 93% transparency).
 - **Label styling.** `ChartText.FontSize` etc.; terse consistent text. **✅ DONE (baseline)** — all
   labels go through `StyledText()` with a compact `FontSize = 9`.
-- **Match Pine's exact RGBA / opacity hierarchy.** _Needs cTrader visual iteration._ Replace the
-  remaining ad-hoc alphas with Pine's exact per-object colors + transparency (active brighter,
-  broken/mitigated faded). Current hierarchy is already reasonable (FVG active 65 / broken 20; OB
-  box 40; liq broken 25), so this is fine-tuning best done with the chart open.
-- **Box border / fill separation.** _Needs cTrader visual iteration._ Use `ChartRectangle.Color` +
-  `.Thickness` + `.LineStyle` for a thin subtle border with a low-alpha `.IsFilled` interior.
+- **Opacity hierarchy.** Active FVG/BPR uses the general fill/border controls (defaults 45/160).
+  Filled FVG/BPR now uses two-thirds fill and full border opacity (30/160), retaining break hues
+  and dotted borders. This intentionally exceeds Pine's faint broken fill for readability.
+- **Box border / fill separation.** **Implemented** by `DrawZoneBox` using separate filled and
+  outline rectangles with stable names and explicit color updates.
 - **Deliberate line-style mapping.** _Optional._ Map Pine solid/dashed/dotted + widths per object.
 
 **Platform limits (not fully fixable):** cTrader draws indicator objects *on top of* candles — there
@@ -196,7 +196,7 @@ Magic numbers became named constants tied to their Pine origin (`ZoneExtend`, `L
   cTrader back-fills older bars these shift, and `_lastCalcIndex` is only reset in `Initialize`, so
   the catch-up loop will not re-process. Not observed in practice; would need a defensive
   `Bars.OpenTimes` sanity check.
-- **Tier 4 colour/border tuning** (above) — unchanged, still needs a live chart.
+- **Broader Tier 4 visual tuning** — filled-FVG contrast was user-verified on September 7, 2026; the remaining chart matrix still needs explicit coverage.
 - **`isDark` / `chart.bg_color` adaptation.** Pine derives `isDark` from the chart background and
   adapts colours; the port has no equivalent.
 
@@ -219,3 +219,18 @@ Run each of these in **both Present and Historical** mode, since object lifecycl
 Compare against the Pine indicator on TradingView with matching inputs. Tier 5 §12 changes output
 **deliberately** — verify it changed the *right* way. Tier 5 §14 must change nothing at all —
 verify it didn't.
+
+
+## September 7, 2026 — Filled FVG visibility and Codex migration
+
+- `DrawBrokenZone` now uses `ZoneFillOpacity * 2 / 3` and `ZoneBorderOpacity`: default
+  30/160 instead of 15/80. Both FVG and BPR callers retain state logic, geometry, names, and dotted borders.
+- Build passed with zero warnings/errors; independent review found no material code issues.
+  Arithmetic checks covered all 256 allowed alpha values, default mapping, and zero preservation.
+- Initial build published a different package. Corrected deployment rebuilt canonical source under
+  the existing ICT v2 package/assembly identity, backed up the old package, and verified matching hashes.
+  See README for the repeatable command. The user subsequently confirmed the filled-FVG result;
+  this does not establish completion of every broader visual checklist above.
+- Consolidated project instructions into `AGENTS.md` for Codex/GPT-6 Astra and removed the obsolete
+  Claude instruction file. Preserved architecture, rendering safeguards, false-positive guidance,
+  and deployment constraints while removing duplicate and stale status text.
