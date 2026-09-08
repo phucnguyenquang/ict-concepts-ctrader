@@ -283,7 +283,6 @@ namespace cAlgo.Indicators
             public double Btm;
             public int BarIndex;
             public bool Breaker = false;
-            public int BreakBarIndex = -1;
             public string ObjectBaseName;   // stable -> idempotent redraw, no per-bar NextName churn
             public int RenderedForm = 0;    // 0 = none, 1 = active (line+label), 2 = breaker (box)
             // Geometry actually on the chart, so a per-tick redraw can be skipped when nothing about
@@ -432,6 +431,7 @@ namespace cAlgo.Indicators
         // Whether the fib set is currently on the chart, so it is torn down exactly once when the
         // source stops resolving rather than on every tick.
         private bool _fibDrawn;
+        private (double X1, double Y1, double X2, double Y2, int Plus) _fibGeometry;
 
         // Pine per-level palette (silver scaffold, orange/yellow/green retracements) so the 0.618
         // "golden pocket" reads distinctly instead of blending into one gray. Constant, so they are
@@ -550,10 +550,6 @@ namespace cAlgo.Indicators
 
         public override void Calculate(int index)
         {
-            int minBar = Math.Max(MSLength, OBLength) + 2;
-            if (index < minBar)
-                return;
-
             // cTrader calls Calculate on EVERY tick of the forming bar. A bar's detection logic
             // must run once, on its FINAL (closed) data, to match Pine's confirmed-bar semantics.
             // So ProcessBar(b) runs only once a LATER index appears (i.e. bar b has closed);
@@ -561,8 +557,7 @@ namespace cAlgo.Indicators
             // bar is (re)rendered every tick via RenderLiveBar, but never commits state until it
             // closes. (_lastCalcIndex = highest bar index already handed to ProcessBar.)
             for (int b = _lastCalcIndex + 1; b < index; b++)
-                if (b >= minBar)
-                    ProcessBar(b);
+                ProcessBar(b);
             if (index - 1 > _lastCalcIndex)
                 _lastCalcIndex = index - 1;
 
@@ -631,7 +626,7 @@ namespace cAlgo.Indicators
 
         // Live/forming-bar rendering only (Pine: barstate.islast). Runs every tick so the newest
         // bar's OB extensions and fib projection follow price; safe to re-run because these draws
-        // are idempotent (stable object names / clear-and-redraw).
+        // use stable names and skip unchanged geometry.
         private void RenderLiveBar(int index)
         {
             if (index != Bars.ClosePrices.Count - 1)
@@ -836,6 +831,9 @@ namespace cAlgo.Indicators
 
         private void CalculateOrderBlocks(int index)
         {
+            // Only OB swings need this lookback; other modules can process earlier bars.
+            if (index < OBLength) return;
+
             // Swing detection for OB (separate from ZZ for MSS)
             double upper = HighestHigh(index, OBLength);
             double lower = LowestLow(index, OBLength);
@@ -940,7 +938,6 @@ namespace cAlgo.Indicators
                     if (isBull ? Math.Min(cl, op) < ob.Btm : Math.Max(cl, op) > ob.Top)
                     {
                         ob.Breaker = true;
-                        ob.BreakBarIndex = index;
                     }
                     continue;
                 }
@@ -1026,11 +1023,8 @@ namespace cAlgo.Indicators
             }
         }
 
-        // OBs are the only zone collection with no natural bound: entries leave only on full
-        // invalidation, so a ranging market accumulates them forever. Retain a generous multiple
-        // of the visible count -- beyond that an OB can neither be drawn (DrawOBSide skips
-        // i >= visible) nor drive a polarity marker (both checks are gated on i < visible), so
-        // dropping it is unobservable.
+        // ponytail: retain a bounded multiple of the visible count. Older blocks could otherwise
+        // reappear after newer ones invalidate; increase retention only if that loss matters on charts.
         private void TrimOBs(List<OrderBlock> obs, int visible)
         {
             int cap = Math.Max(visible, 1) * ObRetentionFactor;
@@ -1721,10 +1715,8 @@ namespace cAlgo.Indicators
         // plus a 1.618 extension drawn to the right of the right-most anchor.
         private void DrawFibonacci(int index)
         {
-            // Runs on every tick of the live bar. All fib object names are stable, so redrawing
-            // updates them in place -- the objects are only torn down when the source stops
-            // resolving. Removing them unconditionally here meant ~18 destroy/recreate cycles per
-            // tick, which is what Pine avoids by holding its levels as persistent `var line`s.
+            // Resolve on live ticks, but draw only changed geometry. Clear missing/invalid sources
+            // before checking the cache so stale levels cannot survive a source becoming unavailable.
             double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
             bool ok = false;
 
@@ -1815,6 +1807,9 @@ namespace cAlgo.Indicators
             if (double.IsNaN(df) || df == 0) { ClearFibObjects(); return; }
             int plus = FibExtend ? Math.Max(FibProject, last - rt + FibProject) : FibProject;
 
+            var geometry = (x1, y1, x2, y2, plus);
+            if (_fibDrawn && _fibGeometry == geometry) return;
+
             // Same stable name set every time, so repopulate the registry rather than growing it.
             _fibObjects.Clear();
 
@@ -1831,6 +1826,7 @@ namespace cAlgo.Indicators
             FibLevel("0786", rt, zero + df * 0.786, plus, FibOrange, "0.786");
             FibLevel("1",    rt, one,               plus, FibSilver, "1");
             FibLevel("1618", rt, zero + df * 1.618, plus, FibYellow, "1.618");
+            _fibGeometry = geometry;
             _fibDrawn = true;
         }
 

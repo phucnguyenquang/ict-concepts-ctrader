@@ -27,11 +27,12 @@ All modules are implemented; visual parity is assessed with the checklist in `IM
 
 | File | Role |
 |------|------|
-| `ICTConcepts_v3.algo.cs` | **The C# indicator** (class `ICTConcepts`, ~2,120 lines). The only edited source. |
+| `ICTConcepts_v3.algo.cs` | **The C# indicator** (class `ICTConcepts`). The canonical implementation. |
 | `LuxAlgo ICT Concepts Indicator.rtf` | Original Pine Script v5 — source of truth / spec (RTF-wrapped). |
 | `ICTConcepts.csproj` | Local build target (net6.0 + `cTrader.Automate` NuGet) — compile-checks without the Automate IDE. |
 | `IMPROVEMENTS.md` | Module-by-module review: improvement log + verified false positives that must **not** be "fixed". |
 | `AGENTS.md` | Sole Codex project guidance: authority, architecture, lifecycle safeguards, verification. |
+| `tests/check_regressions.py` | Standalone C# logic checks using an in-memory cTrader API substitute. |
 
 ## Build
 
@@ -46,9 +47,18 @@ render the indicator — only cTrader can host it on a chart with live data.
 > Build output goes to `bin/` and `obj/`, which are git-ignored (see `.gitignore`) along with
 > `.DS_Store` — only source is tracked.
 
-> There are **no unit tests**; runtime correctness is verified visually by loading the indicator
-> in cTrader and comparing against the Pine indicator on TradingView. Test in **both** `Present`
-> (updates objects in place) and `Historical` (accumulates) modes when touching any `Draw<X>()`.
+Run the focused scheduling and Fibonacci regression checks with:
+
+```bash
+python3 tests/check_regressions.py
+```
+
+The script compiles the canonical C# in a temporary console project with a small in-memory API
+substitute, using the installed .NET SDK/runtime and no test framework or NuGet dependencies.
+It checks confirmed-bar scheduling, independent warmup, and Fibonacci draw/cleanup calls.
+It does **not** validate cTrader rendering, ATR values, or history-load/reconnect lifecycle.
+Compare the loaded indicator against TradingView in **both** `Present` (updates objects in place)
+and `Historical` modes for runtime/visual verification.
 
 ## Deploy to cTrader
 
@@ -86,6 +96,9 @@ BPR, and Present/Historical matrix coverage was not separately reported.
 `AGENTS.md` consolidates the former Claude guidance for Codex/GPT-6 Astra. Its concise autonomy,
 verification, and communication rules follow the [official Astra guidance](https://developers.openai.com/api/docs/guides/latest-model).
 Model selection remains in Codex settings; this repository does not change account/global configuration.
+
+September 9, 2026: module warmup no longer depends on the OB lookback globally; Fibonacci skips
+unchanged geometry on ticks. See `IMPROVEMENTS.md` for checks and remaining host validation.
 
 ## Credits
 

@@ -192,10 +192,13 @@ Magic numbers became named constants tied to their Pine origin (`ZoneExtend`, `L
 
 ### Still open
 
-- **Bar-index invalidation on history load.** Every zone stores absolute `int` bar indices. When
-  cTrader back-fills older bars these shift, and `_lastCalcIndex` is only reset in `Initialize`, so
-  the catch-up loop will not re-process. Not observed in practice; would need a defensive
-  `Bars.OpenTimes` sanity check.
+- **History-load lifecycle verification.** The earlier index-invalidation concern assumed bars
+  could be prepended without indicator reinitialization. The installed cTrader.Automate 1.0.19
+  API documentation states that `LoadMoreHistory` and its async overloads restart indicators;
+  `Initialize` already resets stored state. [Spotware also describes reinitialization on chart
+  history loading](https://community.ctrader.com/forum/indicator-support/35709/).
+  No duplicate rebuild mechanism is warranted by this evidence. A live scroll/reconnect check
+  on the installed host remains pending; this is not a confirmed current bug.
 - **Broader Tier 4 visual tuning** — filled-FVG contrast was user-verified on September 7, 2026; the remaining chart matrix still needs explicit coverage.
 - **`isDark` / `chart.bg_color` adaptation.** Pine derives `isDark` from the chart background and
   adapts colours; the port has no equivalent.
@@ -234,3 +237,33 @@ verify it didn't.
 - Consolidated project instructions into `AGENTS.md` for Codex/GPT-6 Astra and removed the obsolete
   Claude instruction file. Preserved architecture, rendering safeguards, false-positive guidance,
   and deployment constraints while removing duplicate and stale status text.
+
+## September 9, 2026 — Warmup isolation and Fibonacci rendering
+
+- Removed the global `max(MSLength, OBLength) + 2` processing gate. Confirmed bars now dispatch
+  from index zero in the original module order. OB swings guard their own `OBLength` lookback;
+  existing pivot, FVG, VI, and mean-body guards remain. Friday-close tracking and sessions no
+  longer lose early bars because of an unrelated lookback setting, including when OBs are off.
+- Fibonacci caches both resolved anchors and the projection length. Unchanged geometry issues
+  no draw calls; anchor/projection changes redraw using stable names. Missing, zero-range, and
+  NaN sources still clear once, and subsequent valid geometry can redraw even when unchanged
+  from the previous valid source. Parameters trigger host reinitialization, resetting `_fibDrawn`.
+- Removed the unused `OrderBlock.BreakBarIndex` field and assignment. Kept bounded OB retention
+  and corrected its comment: a discarded older block might otherwise become visible after newer
+  blocks invalidate. This is a deliberate parity tradeoff, not an unobservable optimization.
+- Added `python3 tests/check_regressions.py`: canonical C# runs against a small API substitute
+  with no new dependencies. Checks cover early Friday/Monday gaps with OBs on/off, independent
+  displacement/FVG warmup, confirmed-bar deduplication, both modes, and Fibonacci redraw/cleanup.
+  The original code failed the warmup and repeated-tick checks before the fixes.
+- Both regression groups passed; `dotnet build ICTConcepts.csproj -p:AlgoPublish=false` passed
+  with zero warnings/errors. Independent review found no actionable issues.
+- On user authorization, deployed with the README command under the existing ICT v2 identity;
+  build passed with zero warnings/errors. Backed up the previous package under
+  `~/cAlgo/package-backups/2026-09-09-024356-warmup-fibonacci/` before replacement.
+  Generated and installed package SHA-256 matched before and after cTrader synchronization:
+  `06e6326ebba881e4f2be1515bb8b5f801e22a64f2b5ce7400c07bcc683f8769c`.
+  Opened FTMO Platform cTrader 5.9.142 and selected Local for the ICT v2 cloud-version conflict.
+  Both existing XAUUSD M5/H1 charts list ICT v2; this does not establish full behavioral parity.
+- Host checks remain pending: compare both modes against TradingView, scroll to load history,
+  reconnect, and verify Fibonacci across all source types (the existing charts have Fibonacci off).
+  The standalone checks cannot establish rendering, ATR, or cTrader lifecycle behavior.

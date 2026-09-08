@@ -40,7 +40,7 @@
 ## Verification and deployment
 
 - Required compile check: `dotnet build ICTConcepts.csproj`. For verification without automatic package copying, use `dotnet build ICTConcepts.csproj -p:AlgoPublish=false`.
-- There is no unit-test suite. Use proportionate runnable checks for nontrivial new logic; do not add tests that merely mirror a cosmetic arithmetic change. After checks pass, repeat only for new changes or unresolved concerns.
+- Run `python3 tests/check_regressions.py` for scheduling/Fibonacci changes. It runs canonical C# with an in-memory API substitute, not cTrader. Use proportionate runnable checks for other nontrivial logic; do not add tests that merely mirror cosmetic arithmetic. After checks pass, repeat only for new changes or unresolved concerns.
 - Behavioral/visual changes require loading the correct package in cTrader and comparing matching symbol/timeframe/settings against TradingView Pine in Present and Historical modes. Record intentional visual exceptions and mark unavailable checks pending.
 - Follow the README deployment command for the existing `ICT v2` identity. Back up the exact destination first and compare generated/installed hashes. A default build can publish a differently named package; never infer chart deployment from build success.
 - Do not rebuild the stale separate Automate source project without first reconciling its deploy-only copy from canonical source. Reload the indicator to validate runtime behavior.
